@@ -3,6 +3,7 @@ class_name Fighter
 
 const GROUND_Y := 1.56
 const ARENA_RADIUS := 3.05
+const ARENA_HALF := 4.6
 const SPEED := 4.7
 const ACCEL := 34.0
 const FRICTION := 30.0
@@ -187,8 +188,8 @@ func play_action_anim(kind: String):
 
 func set_remote_state(pos: Vector3, yaw: float, anim_state: int):
 	if target_pos.distance_to(pos) > 4.0:
-		global_position = Vector3(pos.x, GROUND_Y, pos.z)
-	target_pos = Vector3(pos.x, GROUND_Y, pos.z)
+		global_position = Vector3(pos.x, GROUND_Y, 0.0)
+	target_pos = Vector3(pos.x, GROUND_Y, 0.0)
 	target_yaw = yaw
 	remote_anim_state = anim_state
 
@@ -199,8 +200,8 @@ func _face_opponent_now():
 	if opp == null:
 		return
 	var to = opp.global_position - global_position
-	if Vector2(to.x, to.z).length() > 0.05:
-		rotation.y = atan2(to.x, to.z)
+	if absf(to.x) > 0.05:
+		rotation.y = atan2(to.x, 0.0)
 
 func _face_opponent_slow(delta: float):
 	if main == null:
@@ -209,23 +210,20 @@ func _face_opponent_slow(delta: float):
 	if opp == null:
 		return
 	var to = opp.global_position - global_position
-	if Vector2(to.x, to.z).length() > 0.05:
-		var tr = atan2(to.x, to.z)
+	if absf(to.x) > 0.05:
+		var tr = atan2(to.x, 0.0)
 		rotation.y = lerp_angle(rotation.y, tr, 1.0 - exp(-8.0 * delta))
 
 func _get_move_input() -> Vector2:
 	var v = Vector2.ZERO
 	if main and main.get_touch_move().length() > 0.08:
 		v = main.get_touch_move()
+		v.y = 0.0
 	else:
 		if Input.is_physical_key_pressed(KEY_A) or Input.is_key_pressed(KEY_LEFT):
 			v.x -= 1.0
 		if Input.is_physical_key_pressed(KEY_D) or Input.is_key_pressed(KEY_RIGHT):
 			v.x += 1.0
-		if Input.is_physical_key_pressed(KEY_W) or Input.is_key_pressed(KEY_UP):
-			v.y -= 1.0
-		if Input.is_physical_key_pressed(KEY_S) or Input.is_key_pressed(KEY_DOWN):
-			v.y += 1.0
 	if v.length() > 1.0:
 		v = v.normalized()
 	return v
@@ -285,13 +283,14 @@ func try_dash():
 		return
 	var v = _get_move_input()
 	var dir = Vector3.ZERO
-	if v.length() > 0.15:
-		dir = Vector3(v.x, 0, v.y).normalized()
+	if absf(v.x) > 0.15:
+		dir = Vector3(signf(v.x), 0, 0)
 	elif main and main.opponent(self):
 		var opp = main.opponent(self)
 		var away = global_position - opp.global_position
 		away.y = 0
-		dir = away.normalized() if away.length() > 0.05 else Vector3(-sin(rotation.y), 0, -cos(rotation.y))
+		away.z = 0
+		dir = (Vector3(signf(away.x), 0, 0) if absf(away.x) > 0.05 else Vector3(-sin(rotation.y), 0, 0))
 	else:
 		dir = -Vector3(sin(rotation.y), 0, cos(rotation.y))
 	dash_dir = dir
@@ -319,7 +318,9 @@ func try_super():
 func on_hit(dmg: float, dir: Vector3, knock: float, is_super: bool, _kind: String):
 	hp = maxf(0.0, hp - dmg)
 	if is_local:
+		dir.z = 0.0
 		knock_vel += dir * knock
+		knock_vel.z = 0.0
 		attacking = false
 		attack_timer = 0.0
 	_flash_timer = 0.14
@@ -410,11 +411,8 @@ func _send_state_throttled(delta: float):
 		_send_state()
 
 func _clamp_position():
-	var flat = Vector2(global_position.x, global_position.z)
-	if flat.length() > ARENA_RADIUS:
-		flat = flat.normalized() * ARENA_RADIUS
-		global_position.x = flat.x
-		global_position.z = flat.y
+	global_position.x = clampf(global_position.x, -ARENA_HALF, ARENA_HALF)
+	global_position.z = 0.0
 
 func _update_locomotion_anim():
 	var sp = Vector2(velocity.x, velocity.z).length()
@@ -442,6 +440,7 @@ func _process(delta):
 			attacking = false
 		if not dead:
 			global_position = global_position.lerp(target_pos, 1.0 - exp(-16.0 * delta))
+			global_position.z = 0.0
 			rotation.y = lerp_angle(rotation.y, target_yaw, 1.0 - exp(-16.0 * delta))
 		if not dead and not attacking:
 			var names = ["idle-a", "walk", "jog"]
@@ -452,6 +451,7 @@ func _process(delta):
 	if attack_timer <= 0.0:
 		attacking = false
 	dash_timer = maxf(0.0, dash_timer - delta)
+	knock_vel.z = 0.0
 
 	if dead:
 		velocity = Vector3.ZERO
@@ -472,7 +472,7 @@ func _process(delta):
 		return
 
 	var move = _get_move_input()
-	var dir = Vector3(move.x, 0, move.y)
+	var dir = Vector3(move.x, 0, 0)
 	if dash_timer > 0.0:
 		velocity = velocity.move_toward(dash_dir * 13.5, 140.0 * delta)
 	elif attack_timer > 0.0:

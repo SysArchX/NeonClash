@@ -1358,17 +1358,14 @@ func _update_camera(delta):
 		_cam_shake = 0.0
 		return
 	var p1 = _players.get(1)
-	var p2 = _players.get(_client_id)
+	var p2 = _players.get(_client_id) if _online else _players.get(2)
 	if p1 == null or p2 == null:
 		return
 	var mid = (p1.global_position + p2.global_position) * 0.5
-	var sep = Vector2(p1.global_position.x - p2.global_position.x, p1.global_position.z - p2.global_position.z).length()
-	var target_pos = mid + Vector3(0, 4.8 + sep * 0.12, 7.6 + sep * 0.28)
-	camera.position = camera.position.lerp(target_pos, 1.0 - exp(-4.5 * delta))
-	camera.look_at(mid + Vector3(0, 1.0, 0), Vector3.UP)
-	var base_fov = 54.0 + sep * 0.9
-	_cam_zoom = move_toward(_cam_zoom, 0.0, 10.0 * delta)
-	camera.fov = lerp(camera.fov, base_fov + _cam_zoom, 1.0 - exp(-5.0 * delta))
+	var target_pos = Vector3(mid.x, 2.6, 9.5)
+	camera.position = camera.position.lerp(target_pos, 1.0 - exp(-5.0 * delta))
+	camera.look_at(Vector3(mid.x, 1.4, 0), Vector3.UP)
+	camera.fov = lerp(camera.fov, 46.0, 1.0 - exp(-5.0 * delta))
 	if _cam_shake > 0.01:
 		camera.h_offset = randf_range(-1.0, 1.0) * _cam_shake * 0.10
 		camera.v_offset = randf_range(-1.0, 1.0) * _cam_shake * 0.10
@@ -1395,8 +1392,8 @@ func _make_fighter(pid: int, char_idx: int, pos: Vector3, yaw: float, local: boo
 
 func _spawn_pos(id: int) -> Vector3:
 	if id == 1:
-		return Vector3(-1.25, GROUND_Y, 0)
-	return Vector3(1.25, GROUND_Y, 0)
+		return Vector3(-3.0, GROUND_Y, 0)
+	return Vector3(3.0, GROUND_Y, 0)
 
 func _spawn_yaw(id: int) -> float:
 	return PI / 2.0 if id == 1 else -PI / 2.0
@@ -1455,38 +1452,40 @@ func _update_ai(delta: float):
 	_ai_timer -= delta
 	var to = me.global_position - ai.global_position
 	to.y = 0.0
-	var dist = to.length()
-	var dir = to.normalized() if dist > 0.05 else Vector3.ZERO
+	to.z = 0.0
+	var dist = absf(to.x)
+	var dir = Vector3(signf(to.x), 0, 0) if dist > 0.05 else Vector3.ZERO
 	# face opponent
 	if dist > 0.05:
-		ai.rotation.y = lerp_angle(ai.rotation.y, atan2(to.x, to.z), 1.0 - exp(-10.0 * delta))
-	# movement: approach if far, back off if too close
+		ai.rotation.y = lerp_angle(ai.rotation.y, atan2(to.x, 0.0), 1.0 - exp(-6.0 * delta))
+	# movement: approach if far, back off if too close (slower than before)
 	var move = Vector3.ZERO
-	if dist > 2.6:
-		move = dir * 4.0
-	elif dist < 1.6:
-		move = -dir * 3.0
-	ai.knock_vel = ai.knock_vel.lerp(move, 1.0 - exp(-8.0 * delta))
+	if dist > 2.4:
+		move = dir * 2.2
+	elif dist < 1.3:
+		move = -dir * 1.6
+	ai.knock_vel = ai.knock_vel.lerp(move, 1.0 - exp(-5.0 * delta))
 	# apply movement manually
 	ai.velocity.x = ai.knock_vel.x
-	ai.velocity.z = ai.knock_vel.z
+	ai.velocity.z = 0.0
 	ai.move_and_slide()
 	ai.global_position.y = GROUND_Y
-	# attack logic
+	ai.global_position.z = 0.0
+	# attack logic (less aggressive)
 	if _ai_timer <= 0.0 and not ai.attacking and ai.dash_timer <= 0.05:
-		if dist <= 2.5:
-			if randf() < 0.55:
-				ai.try_attack_remote("kick" if randf() < 0.4 else "punch")
-				_ai_timer = 0.6
-			elif ai.energy >= 100.0:
+		if dist <= 2.2:
+			if randf() < 0.32:
+				ai.try_attack_remote("punch" if randf() < 0.6 else "kick")
+				_ai_timer = 1.1
+			elif ai.energy >= 100.0 and randf() < 0.25:
 				ai.try_super_remote()
-				_ai_timer = 1.2
+				_ai_timer = 2.0
 		else:
-			_ai_timer = 0.2
-	# super
-	if ai.energy >= 100.0 and dist <= 4.0 and _ai_timer <= 0.0:
+			_ai_timer = 0.35
+	# super rarely
+	if ai.energy >= 100.0 and dist <= 3.0 and _ai_timer <= 0.0 and randf() < 0.15:
 		ai.try_super_remote()
-		_ai_timer = 1.4
+		_ai_timer = 2.4
 
 @rpc("authority", "call_local", "reliable")
 func begin_match(host_char: int, client_char: int, client_peer_id: int):
