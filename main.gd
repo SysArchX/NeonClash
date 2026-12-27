@@ -2763,10 +2763,18 @@ func play_ranged(peer_id: int, victim_id: int, yaw: float):
 	var wkind = str(CharData.get_char(p.char_idx).weapon_kind)
 	var start = p.global_position + Vector3(signf(sin(yaw)) * 0.65, 0.95, 0.12)
 	var target = v.global_position + Vector3(0, 0.92, 0) if v else p.global_position + Vector3(sin(yaw) * 6.0, 0.92, 0)
-	if wkind == "magic" or wkind == "heavy":
-		_spawn_projectile(start, target, p.color, wkind)
-	else:
-		_spawn_projectile(start, target, p.color, "bolt")
+	var style := "bolt"
+	match p.char_idx:
+		3:
+			style = "kunai"
+		4:
+			style = "blaster"
+		_:
+			if wkind == "magic":
+				style = "magic"
+			elif wkind == "heavy":
+				style = "heavy"
+	_spawn_projectile(start, target, p.color, style)
 	_spawn_weapon_slash(p, yaw, "ranged")
 	_play_sfx("blast", -8.0, randf_range(1.15, 1.35))
 
@@ -3433,7 +3441,185 @@ func _spawn_slash_arc(center: Vector3, color: Color, size: float, rot_z: float, 
 	tw.tween_property(mat, "emission_energy_multiplier", 0.0, life).set_ease(Tween.EASE_IN)
 	tw.chain().tween_callback(mi.queue_free)
 
+func _spawn_weapon_projectile(from: Vector3, to: Vector3, color: Color, style: String):
+	# flying weapon projectile: a real 3D mesh (kunai / blaster bolt) that spins
+	# while travelling, instead of a flat glowing square
+	var root = Node3D.new()
+	root.position = from
+	add_child(root)
+	# orient so the mesh's tip (pointing -Z) aims at the target
+	if from.distance_to(to) > 0.01:
+		root.look_at(to, Vector3.UP)
+	var base_quat = root.quaternion
+
+	# build the mesh
+	var metal_col := color.lightened(0.2)
+	if style == "kunai":
+		var dark := StandardMaterial3D.new()
+		dark.albedo_color = Color(0.08, 0.08, 0.12)
+		dark.metallic = 0.5
+		dark.roughness = 0.6
+		var steel := StandardMaterial3D.new()
+		steel.albedo_color = Color(0.86, 0.90, 1.0)
+		steel.metallic = 0.9
+		steel.roughness = 0.16
+		steel.emission_enabled = true
+		steel.emission = color
+		steel.emission_energy_multiplier = 1.6
+		# handle (along -Z, behind the tip)
+		var handle = MeshInstance3D.new()
+		var hc = CylinderMesh.new()
+		hc.top_radius = 0.019
+		hc.bottom_radius = 0.019
+		hc.height = 0.16
+		hc.radial_segments = 12
+		handle.mesh = hc
+		handle.material_override = dark
+		handle.position = Vector3(0, 0, 0.10)
+		handle.rotation_degrees = Vector3(90, 0, 0)
+		handle.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		root.add_child(handle)
+		# tip cone pointing -Z
+		var tip = MeshInstance3D.new()
+		var tc = CylinderMesh.new()
+		tc.top_radius = 0.0
+		tc.bottom_radius = 0.06
+		tc.height = 0.42
+		tc.radial_segments = 10
+		tip.mesh = tc
+		tip.material_override = steel
+		tip.position = Vector3(0, 0, -0.18)
+		tip.rotation_degrees = Vector3(-90, 0, 0)
+		tip.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		root.add_child(tip)
+		# glow aura
+		var aura = MeshInstance3D.new()
+		var ac = CylinderMesh.new()
+		ac.top_radius = 0.0
+		ac.bottom_radius = 0.078
+		ac.height = 0.47
+		ac.radial_segments = 10
+		aura.mesh = ac
+		var am = StandardMaterial3D.new()
+		am.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		am.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		am.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+		am.cull_mode = BaseMaterial3D.CULL_DISABLED
+		am.albedo_color = Color(color.r, color.g, color.b, 0.5)
+		am.emission_enabled = true
+		am.emission = color
+		am.emission_energy_multiplier = 1.8
+		aura.material_override = am
+		aura.position = Vector3(0, 0, -0.18)
+		aura.rotation_degrees = Vector3(-90, 0, 0)
+		aura.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		root.add_child(aura)
+	else: # blaster
+		var dark := StandardMaterial3D.new()
+		dark.albedo_color = Color(0.10, 0.11, 0.15)
+		dark.metallic = 0.85
+		dark.roughness = 0.32
+		var glowm := StandardMaterial3D.new()
+		glowm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		glowm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		glowm.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+		glowm.albedo_color = Color(color.r, color.g, color.b, 0.95)
+		glowm.emission_enabled = true
+		glowm.emission = color
+		glowm.emission_energy_multiplier = 3.0
+		var bolt = MeshInstance3D.new()
+		var bc = CylinderMesh.new()
+		bc.top_radius = 0.04
+		bc.bottom_radius = 0.04
+		bc.height = 0.7
+		bc.radial_segments = 12
+		bolt.mesh = bc
+		bolt.material_override = glowm
+		bolt.position = Vector3(0, 0, -0.35)
+		bolt.rotation_degrees = Vector3(90, 0, 0)
+		bolt.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		root.add_child(bolt)
+		var core = MeshInstance3D.new()
+		var cc = CylinderMesh.new()
+		cc.top_radius = 0.018
+		cc.bottom_radius = 0.018
+		cc.height = 0.72
+		cc.radial_segments = 8
+		core.mesh = cc
+		var cmat = StandardMaterial3D.new()
+		cmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		cmat.albedo_color = Color(1, 1, 1, 1)
+		cmat.emission_enabled = true
+		cmat.emission = Color(1, 0.9, 0.7)
+		cmat.emission_energy_multiplier = 4.0
+		core.material_override = cmat
+		core.position = Vector3(0, 0, -0.35)
+		core.rotation_degrees = Vector3(90, 0, 0)
+		core.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		root.add_child(core)
+
+	var glow = _add_omni(root, Vector3.ZERO, color, 2.2, 3.6)
+	# trailing embers
+	var trail_p = CPUParticles3D.new()
+	trail_p.amount = 20
+	trail_p.lifetime = 0.30
+	trail_p.local_coords = false
+	trail_p.emission_shape = CPUParticles3D.EMISSION_SHAPE_SPHERE
+	trail_p.emission_sphere_radius = 0.05
+	trail_p.direction = Vector3(0, 0, 0)
+	trail_p.spread = 180.0
+	trail_p.gravity = Vector3(0, 0.6, 0)
+	trail_p.initial_velocity_min = 0.1
+	trail_p.initial_velocity_max = 0.6
+	trail_p.scale_amount_min = 0.10
+	trail_p.scale_amount_max = 0.26
+	trail_p.color = color.lerp(Color(1, 0.9, 0.7), 0.3)
+	trail_p.color_ramp = _make_fade_ramp(1.0)
+	trail_p.mesh = _spark_mesh(Vector2(0.10, 0.10))
+	trail_p.position = from
+	trail_p.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(trail_p)
+
+	var dist = from.distance_to(to)
+	var dur = clampf(dist / 22.0, 0.12, 0.30)
+	var mid = (from + to) * 0.5 + Vector3(0, 0.25, 0)
+	var spin_turns := 3.0 if style == "kunai" else 0.0
+	var tw = create_tween()
+	tw.tween_method(func(t: float):
+		if not is_instance_valid(root):
+			return
+		var a = from.lerp(mid, t)
+		var b = mid.lerp(to, t)
+		var pos = a.lerp(b, t)
+		root.position = pos
+		trail_p.position = pos
+		var ang = t * spin_turns * TAU
+		root.quaternion = base_quat * Quaternion(Vector3(0, 0, 1), ang)
+	, 0.0, 1.0, dur).set_ease(Tween.EASE_IN_OUT)
+	tw.tween_callback(func():
+		trail_p.emitting = false
+		_spawn_burst(to, color, 14, 5.0, 0.10)
+		_spawn_burst(to, Color(1, 0.95, 0.82), 8, 7.5, 0.08)
+		_spawn_spark_lines(to, color, 10, Vector3(0.5, 0.6, 0.2))
+		_spawn_flash_sprite(to, color, 0.4, 2.2, 0.22)
+		_spawn_shockwave(to, color, 1.2, 0.26)
+		_flash_light(to, color, 3.0, 0.20)
+		if is_instance_valid(root):
+			root.queue_free()
+		if glow and is_instance_valid(glow):
+			glow.queue_free()
+	)
+	get_tree().create_timer(dur + 0.8).timeout.connect(func():
+		if is_instance_valid(root):
+			root.queue_free()
+		if is_instance_valid(trail_p):
+			trail_p.queue_free()
+	)
+
 func _spawn_projectile(from: Vector3, to: Vector3, color: Color, style := "bolt"):
+	if style == "kunai" or style == "blaster":
+		_spawn_weapon_projectile(from, to, color, style)
+		return
 	var size := 0.42
 	var core_col := color.lerp(Color(1, 1, 1), 0.55)
 	match style:

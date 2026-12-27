@@ -173,13 +173,19 @@ func _setup_weapons() -> void:
 		swing.name = "WeaponSwing"
 		skel.add_child(swing)
 		swing.setup(char_idx, skel)
-		for hand in ["RightHand", "LeftHand"]:
+		# ninja (char 3) wields a single kunai in the right hand; dual-wielding
+		# made the second blade look like it was floating beside her
+		var hands := ["RightHand", "LeftHand"]
+		if char_idx == 3:
+			hands = ["RightHand"]
+		for hand in hands:
 			if skel.find_bone(hand) < 0:
 				continue
 			var att = BoneAttachment3D.new()
 			att.name = "WeaponAttach_" + hand
 			skel.add_child(att)
 			att.bone_name = hand
+			att.bone_idx = skel.find_bone(hand)
 			var rig = _WR.build_for(char_idx, color, "right" if hand == "RightHand" else "left")
 			att.add_child(rig)
 			weapon_rigs.append(rig)
