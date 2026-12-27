@@ -23,9 +23,9 @@ var COLORS := {
 }
 
 const ATTACKS := {
-	"punch": {"lock": 0.42, "cooldown": 0.46, "range": 2.05, "dot": 0.28, "damage": 6.0, "knock": 2.6},
-	"kick": {"lock": 0.60, "cooldown": 0.64, "range": 2.45, "dot": 0.16, "damage": 10.0, "knock": 4.2},
-	"ranged": {"lock": 0.52, "cooldown": 1.15, "range": 9.5, "dot": 0.10, "damage": 8.0, "knock": 3.4},
+	"punch": {"lock": 0.30, "cooldown": 0.08, "range": 2.05, "dot": 0.28, "damage": 6.0, "knock": 2.6},
+	"kick": {"lock": 0.42, "cooldown": 0.14, "range": 2.45, "dot": 0.16, "damage": 10.0, "knock": 4.2},
+	"ranged": {"lock": 0.40, "cooldown": 0.30, "range": 9.5, "dot": 0.10, "damage": 8.0, "knock": 3.4},
 }
 
 const SFX_FILES := {
@@ -124,6 +124,7 @@ var _combo := {}
 var _combo_time := {}
 var _next_attack := {}
 var _test_auto := false
+var _demo_chars := [0, 2]
 var _test_timer := 0.0
 var _test_rematch_timer := 2.0
 
@@ -164,6 +165,10 @@ func _handle_cmdline():
 			_on_host_pressed()
 		elif a == "--test-join":
 			_on_join_pressed()
+		elif a.begins_with("--chars="):
+			var cp = a.split("=")[1].split(",")
+			if cp.size() == 2:
+				_demo_chars = [int(cp[0]), int(cp[1])]
 		elif a.begins_with("--shot="):
 			var mode = a.split("=")[1]
 			if mode == "menu":
@@ -172,7 +177,19 @@ func _handle_cmdline():
 				await get_tree().create_timer(0.5).timeout
 				await _start_demo()
 				_demo_fx()
-				await get_tree().create_timer(0.15).timeout
+				if mode == "attack":
+					var pa = _players.get(1)
+					if pa:
+						pa.try_attack("kick")
+					await get_tree().create_timer(0.10).timeout
+				elif mode == "super":
+					var ps = _players.get(1)
+					if ps:
+						ps.energy = 100.0
+						ps.try_super()
+					await get_tree().create_timer(0.12).timeout
+				else:
+					await get_tree().create_timer(0.15).timeout
 			var img = get_viewport().get_texture().get_image()
 			var path = "res://shot_%s.png" % mode
 			img.save_png(path)
@@ -562,7 +579,7 @@ func _build_ui():
 	menu_hint.add_theme_constant_override("outline_size", 6)
 	menu_hint.add_theme_color_override("font_outline_color", Color(0.02, 0.01, 0.08, 0.9))
 	if _is_touch_device():
-		menu_hint.text = "Use o joystick e os botões na tela para lutar."
+		menu_hint.text = "Joystick: andar • cima pular • baixo esquiva • 2x p/ lado dash  |  Botões: soco, chute, tiro, super"
 	else:
 		menu_hint.text = "A/D mover  •  W pular  •  J soco  •  K chute  •  U à distância  •  ESPAÇO dash  •  L super"
 	menu_layer.add_child(menu_hint)
@@ -770,6 +787,9 @@ func _build_ui():
 	touch_controls.visible = false
 	touch_controls.set_active(false)
 	touch_controls.action_pressed.connect(_on_touch_action)
+	touch_controls.jump_requested.connect(_on_touch_jump)
+	touch_controls.dash_requested.connect(_on_touch_dash)
+	touch_controls.down_gesture.connect(_on_touch_down)
 
 	# ---------------- GAME OVER
 	gameover_layer = Control.new()
@@ -961,10 +981,23 @@ func _on_touch_action(action: String):
 			p.try_dash()
 		"super":
 			p.try_super()
-		"jump":
-			p.try_jump()
 		"ranged":
 			p.try_attack("ranged")
+
+func _on_touch_jump():
+	var p = _players.get(_local_peer)
+	if p != null:
+		p.try_jump()
+
+func _on_touch_dash(dir: float):
+	var p = _players.get(_local_peer)
+	if p != null:
+		p.try_dash_dir(dir)
+
+func _on_touch_down():
+	var p = _players.get(_local_peer)
+	if p != null:
+		p.try_slam()
 
 # ---------------------------------------------------------------- NETWORK
 func _connect_network():
@@ -1571,7 +1604,7 @@ func _update_hud():
 		local_score.text = "%d / %d" % [_scores.get(_local_peer, 0), WIN_SCORE]
 		var ready = me.energy >= 100.0 and _round_active and not me.dead
 		super_hint.visible = ready
-		super_hint.text = "SUPER PRONTO! TOQUE NO ÍCONE LARANJA" if _is_touch_device() else "SUPER PRONTO! PRESSIONE L"
+		super_hint.text = "SUPER PRONTO! TOQUE NO ÍCONE DOURADO" if _is_touch_device() else "SUPER PRONTO! PRESSIONE L"
 		touch_controls.set_super_ready(me.energy >= 100.0)
 	if opp:
 		var oc = _player_color(other_id)
@@ -1688,7 +1721,7 @@ func _host_handle_super(peer_id: int, yaw: float):
 	if now < _next_attack.get(peer_id, 0.0):
 		return
 	var char_info = CHARACTERS[attacker.char_idx % CHARACTERS.size()]
-	_next_attack[peer_id] = now + 1.0
+	_next_attack[peer_id] = now + 0.40
 	attacker.rotation.y = yaw
 	attacker.energy = 0.0
 	rpc("play_super", peer_id, yaw)
@@ -1775,6 +1808,7 @@ func play_action(peer_id: int, kind: String, yaw: float):
 		return
 	p.rotation.y = yaw
 	p.play_action_anim(kind)
+	spawn_slash_vfx(p.global_position, yaw, p.color, kind == "kick")
 	if kind == "ranged":
 		_play_sfx("whoosh", -8.0, randf_range(1.3, 1.6))
 	else:
@@ -1789,6 +1823,7 @@ func play_ranged(peer_id: int, victim_id: int, yaw: float):
 	p.play_action_anim("ranged")
 	var v = _players.get(victim_id)
 	var target = v.global_position + Vector3(0, 1.15, 0) if v else p.global_position + Vector3(sin(yaw) * 6.0, 1.15, 0)
+	spawn_slash_vfx(p.global_position, yaw, p.color, false)
 	_spawn_projectile(p.global_position + Vector3(0, 1.15, 0), target, p.color)
 	_play_sfx("blast", -8.0, randf_range(1.15, 1.35))
 
@@ -1803,6 +1838,8 @@ func play_super(peer_id: int, yaw: float):
 	p.attack_timer = 0.88
 	p.play_action_anim("super")
 	_spawn_super_vfx(p.global_position, p.color)
+	spawn_slash_vfx(p.global_position, yaw, p.color, true)
+	spawn_slash_vfx(p.global_position + Vector3(0, 0.22, 0), yaw, Color(1.0, 0.95, 0.65), true)
 	_play_sfx("charge", -4.0, 1.0)
 	_play_sfx("blast", -1.0, 1.0)
 	_flash_screen(Color(1.0, 0.90, 0.60, 0.50))
@@ -2168,6 +2205,39 @@ func _spawn_super_vfx(pos: Vector3, color: Color):
 func spawn_dash_vfx(pos: Vector3, color: Color):
 	_spawn_burst(pos + Vector3(0, 0.35, 0), color, 8, 2.5, 0.06)
 
+func spawn_slam_vfx(pos: Vector3, color: Color):
+	_spawn_shockwave(pos + Vector3(0, 0.12, 0), color, 2.8, 0.32)
+	_spawn_burst(pos + Vector3(0, 0.12, 0), color, 12, 3.2, 0.07)
+	_play_sfx("heavy", -10.0, 1.35)
+	_shake(0.28)
+
+func spawn_slash_vfx(pos: Vector3, yaw: float, color: Color, big: bool = false):
+	var mi = MeshInstance3D.new()
+	var bm = BoxMesh.new()
+	bm.size = Vector3(2.5 if big else 1.55, 0.16 if big else 0.07, 0.02)
+	mi.mesh = bm
+	var mat = StandardMaterial3D.new()
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	mat.albedo_color = Color(color.r, color.g, color.b, 0.85)
+	mat.emission_enabled = true
+	mat.emission = color
+	mat.emission_energy_multiplier = 2.4
+	mi.material_override = mat
+	var fwd = Vector3(sin(yaw), 0.0, cos(yaw))
+	mi.position = pos + fwd * (1.25 if big else 0.95) + Vector3(0, 1.15, 0)
+	mi.rotation = Vector3(0, 0, -0.95 if not big else -1.25)
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(mi)
+	var dur = 0.30 if big else 0.20
+	var tw = create_tween()
+	tw.set_parallel(true)
+	tw.tween_property(mi, "rotation:z", 0.55, dur).set_ease(Tween.EASE_OUT)
+	tw.tween_property(mi, "scale", Vector3(1.25, 1.9, 1.0), dur).from(Vector3(0.35, 0.6, 1.0)).set_ease(Tween.EASE_OUT)
+	tw.tween_property(mat, "albedo_color:a", 0.0, dur).set_ease(Tween.EASE_IN)
+	tw.chain().tween_callback(mi.queue_free)
+
 func _spawn_projectile(from: Vector3, to: Vector3, color: Color):
 	var mi = MeshInstance3D.new()
 	var sm = SphereMesh.new()
@@ -2250,9 +2320,10 @@ func _shake(amount: float):
 # ---------------------------------------------------------------- DEMO SHOT
 func _start_demo():
 	_online = false
+	_offline = true
 	_local_peer = 1
 	_client_id = 2
-	_char_map = {1: 0, 2: 2}
+	_char_map = {1: int(_demo_chars[0]), 2: int(_demo_chars[1])}
 	_scores = {1: 1, 2: 0}
 	_round = 2
 	_match_over = false

@@ -49,11 +49,14 @@ var knock_vel := Vector3.ZERO
 var vel_y := 0.0
 var on_ground := true
 var super_lock := false
+var slam_active := false
 var target_pos := Vector3.ZERO
 var target_yaw := 0.0
 var remote_anim_state := 0
 
 var anim: AnimationPlayer
+var skel: Skeleton3D
+var weapon_rigs: Array[WeaponRig] = []
 var model: Node3D
 var shape_node: CollisionShape3D
 var pivot: Node3D
@@ -101,11 +104,29 @@ func _ready():
 		flash_mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
 		flash_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 
+	_attach_weapons()
+
 	global_position = Vector3(position.x, GROUND_Y, position.z)
 	rotation.y = target_yaw
 	target_pos = global_position
 	target_yaw = rotation.y
 	_build_aura()
+
+func _attach_weapons():
+	var skels = model.find_children("*", "Skeleton3D", true, false)
+	if skels.is_empty():
+		return
+	skel = skels[0] as Skeleton3D
+	for hand in ["RightHand", "LeftHand"]:
+		if skel.find_bone(hand) < 0:
+			continue
+		var att = BoneAttachment3D.new()
+		att.name = "WeaponAttach_" + hand
+		skel.add_child(att)
+		att.bone_name = hand
+		var rig = WeaponRig.build_for(char_idx, color, "right" if hand == "RightHand" else "left")
+		att.add_child(rig)
+		weapon_rigs.append(rig)
 
 func _build_aura():
 	if aura_ring != null:
@@ -195,8 +216,6 @@ func play_action_anim(kind: String):
 
 func try_jump():
 	if not is_local or not can_control or dead or not on_ground:
-		return
-	if attacking and not super_lock:
 		return
 	vel_y = JUMP_V
 	on_ground = false
@@ -290,7 +309,7 @@ func try_super_remote():
 		main.local_super(peer_id, rotation.y)
 
 func try_attack(kind: String):
-	if not is_local or not can_control or dead or attacking or dash_timer > 0.05:
+	if not is_local or not can_control or dead:
 		return
 	if not ACTION_ANIMS.has(kind):
 		return
@@ -306,8 +325,6 @@ func try_attack(kind: String):
 func try_dash():
 	if not is_local or not can_control or dead or dash_timer > 0.05:
 		return
-	if attacking and not super_lock:
-		return
 	var v = _get_move_input()
 	var dir = Vector3.ZERO
 	if absf(v.x) > 0.15:
@@ -320,10 +337,22 @@ func try_dash():
 		dir = (Vector3(signf(away.x), 0, 0) if absf(away.x) > 0.05 else Vector3(-sin(rotation.y), 0, 0))
 	else:
 		dir = -Vector3(sin(rotation.y), 0, cos(rotation.y))
-	dash_dir = dir
+	_start_dash(dir)
+
+func try_dash_dir(x: float):
+	if not is_local or not can_control or dead or dash_timer > 0.05:
+		return
+	if absf(x) < 0.05:
+		try_dash()
+		return
+	_start_dash(Vector3(signf(x), 0, 0))
+
+func _start_dash(dir: Vector3):
+	dash_dir = Vector3(signf(dir.x), 0, 0) if absf(dir.x) > 0.001 else dir
 	dash_timer = 0.22
 	attack_timer = 0.0
 	attacking = false
+	super_lock = false
 	_current_anim = "backflip"
 	if anim and anim.has_animation("backflip"):
 		anim.play("backflip", 0.05, 2.4)
@@ -332,8 +361,19 @@ func try_dash():
 		main.spawn_dash_vfx(global_position, color)
 	_send_state()
 
+func try_slam():
+	if not is_local or not can_control or dead:
+		return
+	if not on_ground:
+		vel_y = minf(vel_y, -22.0)
+		slam_active = true
+		if main:
+			main._play_sfx("dash", -8.0, 0.75)
+	else:
+		try_dash()
+
 func try_super():
-	if not is_local or not can_control or dead or attacking or dash_timer > 0.05:
+	if not is_local or not can_control or dead:
 		return
 	if energy < 100.0:
 		return
@@ -350,6 +390,7 @@ func on_hit(dmg: float, dir: Vector3, knock: float, is_super: bool, _kind: Strin
 		knock_vel.z = 0.0
 		attacking = false
 		attack_timer = 0.0
+		super_lock = false
 	_flash_timer = 0.14
 	if model_mesh and flash_mat:
 		model_mesh.material_overlay = flash_mat
@@ -401,6 +442,7 @@ func reset(pos: Vector3, yaw: float):
 	vel_y = 0.0
 	on_ground = true
 	super_lock = false
+	slam_active = false
 	if model_mesh:
 		model_mesh.material_overlay = null
 	if pivot:
@@ -448,15 +490,27 @@ func _apply_gravity(delta: float):
 			global_position.y = GROUND_Y
 			vel_y = 0.0
 			on_ground = true
+			_land()
 	else:
 		global_position.y = GROUND_Y
 		vel_y = 0.0
 		on_ground = true
 
+func _land():
+	if slam_active:
+		slam_active = false
+		if main:
+			main.spawn_slam_vfx(global_position, color)
+
 func _clamp_position():
 	global_position.x = clampf(global_position.x, -ARENA_HALF, ARENA_HALF)
 	global_position.z = 0.0
 	global_position.y = maxf(global_position.y, GROUND_Y)
+
+func _update_weapon_glow():
+	for rig in weapon_rigs:
+		if rig != null:
+			rig.update_glow(_time, super_lock, energy >= 100.0)
 
 func _update_locomotion_anim():
 	var sp = Vector2(velocity.x, velocity.z).length()
@@ -478,10 +532,13 @@ func _process(delta):
 		if _flash_timer <= 0.0 and model_mesh:
 			model_mesh.material_overlay = null
 
+	_update_weapon_glow()
+
 	if not is_local:
 		attack_timer = maxf(0.0, attack_timer - delta)
 		if attack_timer <= 0.0:
 			attacking = false
+			super_lock = false
 		if not dead:
 			global_position = global_position.lerp(target_pos, 1.0 - exp(-16.0 * delta))
 			global_position.z = 0.0
@@ -494,6 +551,7 @@ func _process(delta):
 	attack_timer = maxf(0.0, attack_timer - delta)
 	if attack_timer <= 0.0:
 		attacking = false
+		super_lock = false
 	dash_timer = maxf(0.0, dash_timer - delta)
 	knock_vel.z = 0.0
 
@@ -519,8 +577,6 @@ func _process(delta):
 	var dir = Vector3(move.x, 0, 0)
 	if dash_timer > 0.0:
 		velocity = velocity.move_toward(dash_dir * 13.5, 140.0 * delta)
-	elif attack_timer > 0.0 and not super_lock:
-		velocity = velocity.move_toward(Vector3.ZERO, 80.0 * delta)
 	elif dir.length() > 0.08:
 		dir = dir.normalized()
 		velocity = velocity.move_toward(dir * SPEED, ACCEL * delta)
