@@ -56,12 +56,17 @@ var remote_anim_state := 0
 
 var anim: AnimationPlayer
 var skel: Skeleton3D
+var swing: WeaponSwing
 var weapon_rigs: Array[WeaponRig] = []
 var model: Node3D
 var shape_node: CollisionShape3D
 var pivot: Node3D
 var model_mesh: MeshInstance3D
 var flash_mat: StandardMaterial3D
+var shadow_mat: StandardMaterial3D
+var _meshes: Array = []
+var _shadow_form := false
+var lunge_vel := Vector3.ZERO
 var aura_ring: MeshInstance3D
 var aura_light: OmniLight3D
 var aura_particles: CPUParticles3D
@@ -96,6 +101,7 @@ func _ready():
 		anim.play("idle-a")
 		_current_anim = "idle-a"
 	var meshes = model.find_children("*", "MeshInstance3D", true, false)
+	_meshes = meshes
 	if meshes.size() > 0:
 		model_mesh = meshes[0] as MeshInstance3D
 		flash_mat = StandardMaterial3D.new()
@@ -103,6 +109,10 @@ func _ready():
 		flash_mat.albedo_color = Color(1.0, 0.85, 0.7, 0.55)
 		flash_mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
 		flash_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		shadow_mat = StandardMaterial3D.new()
+		shadow_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		shadow_mat.albedo_color = Color(0.018, 0.012, 0.06, 0.88)
+		shadow_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 
 	_attach_weapons()
 
@@ -117,6 +127,11 @@ func _attach_weapons():
 	if skels.is_empty():
 		return
 	skel = skels[0] as Skeleton3D
+	# skeleton modifier that swings the weapon arm itself during attacks
+	swing = WeaponSwing.new()
+	swing.name = "WeaponSwing"
+	skel.add_child(swing)
+	swing.setup(char_idx, skel)
 	for hand in ["RightHand", "LeftHand"]:
 		if skel.find_bone(hand) < 0:
 			continue
@@ -202,6 +217,38 @@ func play_loop(name: String):
 	_current_anim = name
 	anim.play(name, 0.16)
 
+func _attack_duration(kind: String) -> float:
+	match kind:
+		"punch":
+			return 0.30
+		"kick":
+			return 0.38
+		"ranged":
+			return 0.42
+		"super":
+			return 0.88
+	return 0.32
+
+func start_lunge(kind: String):
+	var fwd = Vector3(signf(sin(rotation.y)), 0.0, 0.0)
+	match kind:
+		"punch":
+			lunge_vel = fwd * 4.2
+		"kick":
+			lunge_vel = fwd * 3.2
+		"super":
+			lunge_vel = fwd * 5.0
+		"ranged":
+			lunge_vel = fwd * 1.2
+
+func set_shadow_form(on: bool):
+	_shadow_form = on
+	if _flash_timer > 0.0:
+		return
+	for m in _meshes:
+		if is_instance_valid(m):
+			m.material_overlay = shadow_mat if on else null
+
 func play_action_anim(kind: String):
 	if anim == null:
 		return
@@ -213,6 +260,9 @@ func play_action_anim(kind: String):
 	anim.play(info.clip, 0.07, info.speed)
 	attacking = true
 	attack_timer = maxf(attack_timer, info.lock)
+	if swing != null:
+		swing.start(kind, _attack_duration(kind))
+	start_lunge(kind)
 
 func try_jump():
 	if not is_local or not can_control or dead or not on_ground:
@@ -392,8 +442,10 @@ func on_hit(dmg: float, dir: Vector3, knock: float, is_super: bool, _kind: Strin
 		attack_timer = 0.0
 		super_lock = false
 	_flash_timer = 0.14
-	if model_mesh and flash_mat:
-		model_mesh.material_overlay = flash_mat
+	if _meshes.size() > 0 and flash_mat:
+		for m in _meshes:
+			if is_instance_valid(m):
+				m.material_overlay = flash_mat
 	if _recoil_tween and _recoil_tween.is_valid():
 		_recoil_tween.kill()
 	if pivot:
@@ -412,6 +464,10 @@ func _die():
 	attacking = false
 	attack_timer = 0.0
 	dash_timer = 0.0
+	lunge_vel = Vector3.ZERO
+	set_shadow_form(false)
+	if swing != null:
+		swing.stop()
 	velocity = Vector3.ZERO
 	knock_vel = Vector3.ZERO
 	if _recoil_tween and _recoil_tween.is_valid():
@@ -443,8 +499,15 @@ func reset(pos: Vector3, yaw: float):
 	on_ground = true
 	super_lock = false
 	slam_active = false
+	lunge_vel = Vector3.ZERO
+	_shadow_form = false
+	if swing != null:
+		swing.stop()
 	if model_mesh:
 		model_mesh.material_overlay = null
+	for m in _meshes:
+		if is_instance_valid(m):
+			m.material_overlay = null
 	if pivot:
 		pivot.rotation = Vector3.ZERO
 		pivot.position = Vector3.ZERO
@@ -501,6 +564,10 @@ func _land():
 		slam_active = false
 		if main:
 			main.spawn_slam_vfx(global_position, color)
+	if pivot and not dead:
+		var tw = create_tween()
+		pivot.scale = Vector3(1.05, 0.90, 1.05)
+		tw.tween_property(pivot, "scale", Vector3.ONE, 0.22).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
 
 func _clamp_position():
 	global_position.x = clampf(global_position.x, -ARENA_HALF, ARENA_HALF)
@@ -529,8 +596,10 @@ func _process(delta):
 		aura_light.light_energy = 0.55 + 0.18 * sin(_time * 3.0 + float(peer_id))
 	if _flash_timer > 0.0:
 		_flash_timer -= delta
-		if _flash_timer <= 0.0 and model_mesh:
-			model_mesh.material_overlay = null
+		if _flash_timer <= 0.0:
+			for m in _meshes:
+				if is_instance_valid(m):
+					m.material_overlay = shadow_mat if _shadow_form else null
 
 	_update_weapon_glow()
 
@@ -540,6 +609,9 @@ func _process(delta):
 			attacking = false
 			super_lock = false
 		if not dead:
+			if lunge_vel.length() > 0.05:
+				global_position.x += lunge_vel.x * delta
+				lunge_vel = lunge_vel.move_toward(Vector3.ZERO, 5.5 * delta)
 			global_position = global_position.lerp(target_pos, 1.0 - exp(-16.0 * delta))
 			global_position.z = 0.0
 			rotation.y = lerp_angle(rotation.y, target_yaw, 1.0 - exp(-16.0 * delta))
@@ -566,6 +638,9 @@ func _process(delta):
 		if knock_vel.length() > 0.05:
 			global_position += knock_vel * delta
 			knock_vel = knock_vel.move_toward(Vector3.ZERO, 30.0 * delta)
+		if lunge_vel.length() > 0.05:
+			global_position.x += lunge_vel.x * delta
+			lunge_vel = lunge_vel.move_toward(Vector3.ZERO, 5.5 * delta)
 		global_position += velocity * delta
 		_apply_gravity(delta)
 		_clamp_position()
@@ -588,10 +663,21 @@ func _process(delta):
 	if knock_vel.length() > 0.05:
 		global_position += knock_vel * delta
 		knock_vel = knock_vel.move_toward(Vector3.ZERO, 30.0 * delta)
+	if lunge_vel.length() > 0.05:
+		global_position.x += lunge_vel.x * delta
+		lunge_vel = lunge_vel.move_toward(Vector3.ZERO, 5.5 * delta)
 
 	global_position += velocity * delta
 	_apply_gravity(delta)
 	_clamp_position()
+
+	# body lean while running
+	if pivot and not dead and attack_timer <= 0.0 and on_ground:
+		var fwd_speed = velocity.x * signf(sin(rotation.y))
+		var lean = clampf(fwd_speed * 0.030, -0.12, 0.17)
+		if dash_timer > 0.0:
+			lean = 0.30
+		pivot.rotation.x = lerp_angle(pivot.rotation.x, lean, 1.0 - exp(-9.0 * delta))
 
 	if attack_timer <= 0.0 and dash_timer <= 0.0 and dir.length() <= 0.08 and velocity.length() < 0.6:
 		_face_opponent_slow(delta)

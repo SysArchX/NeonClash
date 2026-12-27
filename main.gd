@@ -127,6 +127,8 @@ var _test_auto := false
 var _demo_chars := [0, 2]
 var _test_timer := 0.0
 var _test_rematch_timer := 2.0
+var _shot_delay := -1.0
+var _shot_kind := "kick"
 
 var _sfx_streams := {}
 var _sfx_pool: Array[AudioStreamPlayer] = []
@@ -137,7 +139,36 @@ var _ambience: AudioStreamPlayer
 var _cam_mode := "menu"
 var _cam_shake := 0.0
 var _cam_zoom := 0.0
+var _cam_focus_x := 0.0
 var _menu_t := 0.0
+
+# sunset world, loading, pause and cinematic layers
+var sunset: SunsetWorld
+var _loading_layer: CanvasLayer
+var _loading_root: Control
+var _loading_bar: ProgressBar
+var _loading_label: Label
+var _loading_dots: Label
+var _loading_tip: Label
+var _loading_art: TextureRect
+var _load_t := 0.0
+var _paused := false
+var pause_layer: Control
+var pause_btn: Button
+var pause_resume_btn: Button
+var pause_restart_btn: Button
+var pause_exit_btn: Button
+var pause_quit_btn: Button
+var pause_info: Label
+var _speed_rect: ColorRect
+var _speed_mat: ShaderMaterial
+var _speed_target := 0.0
+var letter_top: ColorRect
+var letter_bot: ColorRect
+var super_title: Label
+var super_sub: Label
+var _super_token := 0
+var _haptic_ready := false
 var _combo_display_timer := 0.0
 var _announce_tween: Tween
 var _combo_tween: Tween
@@ -145,16 +176,163 @@ var _flash_tween: Tween
 
 func _ready():
 	randomize()
+	_haptic_ready = OS.has_feature("mobile") or OS.has_feature("android") or OS.has_feature("ios")
 	ui_font = load("res://assets/font/RussoOne-Regular.ttf")
+	_build_loading_overlay()
+	await get_tree().process_frame
+	await get_tree().process_frame
 	_setup_audio()
-	_build_environment()
-	_build_arena()
+	_set_load_progress(0.22, "CARREGANDO CENÁRIO...")
+	await get_tree().process_frame
+	_build_world()
+	_set_load_progress(0.70, "PREPARANDO ARENA...")
+	await get_tree().process_frame
 	_build_camera()
+	_set_load_progress(0.84, "MONTANDO INTERFACE...")
+	await get_tree().process_frame
 	_build_ui()
 	_connect_network()
 	_load_xp()
 	_show_menu()
+	_set_load_progress(1.0, "PRONTO!")
+	await get_tree().create_timer(0.22).timeout
+	_finish_loading()
 	_handle_cmdline()
+
+# ---------------------------------------------------------------- LOADING
+func _build_loading_overlay():
+	_loading_layer = CanvasLayer.new()
+	_loading_layer.layer = 20
+	add_child(_loading_layer)
+	var root = Control.new()
+	_full_rect(root)
+	_loading_root = root
+	_loading_layer.add_child(root)
+	var bg = ColorRect.new()
+	_full_rect(bg)
+	bg.color = Color(0.035, 0.02, 0.075, 1.0)
+	root.add_child(bg)
+	_loading_art = TextureRect.new()
+	_loading_art.texture = load("res://assets/ui/splash.png")
+	_loading_art.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	_loading_art.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
+	_full_rect(_loading_art)
+	_loading_art.modulate = Color(0.82, 0.78, 0.92)
+	root.add_child(_loading_art)
+	var shade = ColorRect.new()
+	_full_rect(shade)
+	shade.color = Color(0.02, 0.01, 0.06, 0.34)
+	root.add_child(shade)
+
+	var title = _make_label("NEON CLASH", 112, Color(1.0, 0.93, 0.78))
+	title.anchor_left = 0.0
+	title.anchor_right = 1.0
+	title.offset_top = 70.0
+	title.offset_bottom = 210.0
+	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	title.add_theme_constant_override("outline_size", 18)
+	title.add_theme_color_override("font_outline_color", Color(0.30, 0.08, 0.16, 0.95))
+	title.add_theme_color_override("font_shadow_color", Color(0.05, 0.0, 0.08, 0.7))
+	title.add_theme_constant_override("shadow_outline_size", 12)
+	title.add_theme_constant_override("shadow_offset_y", 8)
+	root.add_child(title)
+
+	var sub = _make_label("SUNSET  •  LUTA 1v1  •  MODO OFFLINE", 24, Color(1.0, 0.82, 0.55))
+	sub.anchor_left = 0.0
+	sub.anchor_right = 1.0
+	sub.offset_top = 206.0
+	sub.offset_bottom = 246.0
+	sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	sub.add_theme_constant_override("outline_size", 8)
+	sub.add_theme_color_override("font_outline_color", Color(0.12, 0.03, 0.10, 0.9))
+	root.add_child(sub)
+
+	_loading_label = _make_label("CARREGANDO...", 26, Color(1.0, 0.95, 0.86))
+	_loading_label.anchor_left = 0.0
+	_loading_label.anchor_right = 1.0
+	_loading_label.anchor_top = 1.0
+	_loading_label.anchor_bottom = 1.0
+	_loading_label.offset_top = -150.0
+	_loading_label.offset_bottom = -112.0
+	_loading_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_loading_label.add_theme_constant_override("outline_size", 8)
+	_loading_label.add_theme_color_override("font_outline_color", Color(0.06, 0.01, 0.10, 0.95))
+	root.add_child(_loading_label)
+
+	_loading_bar = ProgressBar.new()
+	_loading_bar.anchor_left = 0.5
+	_loading_bar.anchor_right = 0.5
+	_loading_bar.anchor_top = 1.0
+	_loading_bar.anchor_bottom = 1.0
+	_loading_bar.offset_left = -330.0
+	_loading_bar.offset_right = 330.0
+	_loading_bar.offset_top = -100.0
+	_loading_bar.offset_bottom = -78.0
+	_loading_bar.min_value = 0.0
+	_loading_bar.max_value = 1.0
+	_loading_bar.value = 0.0
+	_loading_bar.show_percentage = false
+	var bar_bg = StyleBoxFlat.new()
+	bar_bg.bg_color = Color(0.05, 0.03, 0.10, 0.85)
+	bar_bg.border_color = Color(1.0, 0.72, 0.38, 0.75)
+	bar_bg.set_border_width_all(2)
+	bar_bg.set_corner_radius_all(12)
+	var bar_fill = StyleBoxFlat.new()
+	bar_fill.bg_color = Color(1.0, 0.66, 0.30, 1.0)
+	bar_fill.set_corner_radius_all(10)
+	_loading_bar.add_theme_stylebox_override("background", bar_bg)
+	_loading_bar.add_theme_stylebox_override("fill", bar_fill)
+	root.add_child(_loading_bar)
+
+	_loading_dots = _make_label("", 22, Color(1.0, 0.86, 0.62, 0.9))
+	_loading_dots.anchor_left = 0.0
+	_loading_dots.anchor_right = 1.0
+	_loading_dots.anchor_top = 1.0
+	_loading_dots.anchor_bottom = 1.0
+	_loading_dots.offset_top = -74.0
+	_loading_dots.offset_bottom = -44.0
+	_loading_dots.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	root.add_child(_loading_dots)
+
+	_loading_tip = _make_label("DICA: use o joystick para cima para pular e para baixo para esquivar.", 18, Color(0.92, 0.88, 0.96, 0.72))
+	_loading_tip.anchor_left = 0.0
+	_loading_tip.anchor_right = 1.0
+	_loading_tip.anchor_top = 1.0
+	_loading_tip.anchor_bottom = 1.0
+	_loading_tip.offset_top = -30.0
+	_loading_tip.offset_bottom = -8.0
+	_loading_tip.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	root.add_child(_loading_tip)
+
+func _set_load_progress(v: float, text: String):
+	if _loading_bar == null:
+		return
+	var tw = create_tween()
+	tw.tween_property(_loading_bar, "value", v, 0.20).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
+	_loading_label.text = text
+
+func _finish_loading():
+	if _loading_layer == null:
+		return
+	var layer = _loading_layer
+	_loading_layer = null
+	var root = _loading_root
+	_loading_root = null
+	var tw = create_tween()
+	tw.tween_property(root, "modulate:a", 0.0, 0.35).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN)
+	tw.tween_callback(layer.queue_free)
+
+func _build_world():
+	sunset = SunsetWorld.new()
+	sunset.name = "SunsetWorld"
+	add_child(sunset)
+	sunset.build()
+	world_env = sunset.world_env
+	env = sunset.env
+	arena_root = sunset.arena_root
+	players_root = Node3D.new()
+	players_root.name = "Players"
+	add_child(players_root)
 
 func _handle_cmdline():
 	var args = OS.get_cmdline_user_args()
@@ -169,6 +347,10 @@ func _handle_cmdline():
 			var cp = a.split("=")[1].split(",")
 			if cp.size() == 2:
 				_demo_chars = [int(cp[0]), int(cp[1])]
+		elif a.begins_with("--delay="):
+			_shot_delay = float(a.split("=")[1])
+		elif a.begins_with("--kind="):
+			_shot_kind = a.split("=")[1]
 		elif a.begins_with("--shot="):
 			var mode = a.split("=")[1]
 			if mode == "menu":
@@ -180,14 +362,17 @@ func _handle_cmdline():
 				if mode == "attack":
 					var pa = _players.get(1)
 					if pa:
-						pa.try_attack("kick")
-					await get_tree().create_timer(0.10).timeout
+						pa.try_attack(_shot_kind)
+					await get_tree().create_timer(0.10 if _shot_delay < 0.0 else _shot_delay).timeout
 				elif mode == "super":
 					var ps = _players.get(1)
 					if ps:
 						ps.energy = 100.0
 						ps.try_super()
-					await get_tree().create_timer(0.12).timeout
+					await get_tree().create_timer(0.12 if _shot_delay < 0.0 else _shot_delay).timeout
+				elif mode == "pause":
+					_open_pause()
+					await get_tree().create_timer(0.35).timeout
 				else:
 					await get_tree().create_timer(0.15).timeout
 			var img = get_viewport().get_texture().get_image()
@@ -851,12 +1036,244 @@ func _build_ui():
 	gv.add_child(leave)
 
 	_build_char_select()
+	_build_cinematic_ui()
+	_build_pause_ui()
 
 	flash_rect = ColorRect.new()
 	_full_rect(flash_rect)
 	flash_rect.color = Color(1, 1, 1, 0)
 	flash_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	ui_root.add_child(flash_rect)
+
+func _build_cinematic_ui():
+	_speed_rect = ColorRect.new()
+	_full_rect(_speed_rect)
+	_speed_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_speed_mat = ShaderMaterial.new()
+	_speed_mat.shader = load("res://shaders/speed_lines.gdshader")
+	_speed_mat.set_shader_parameter("strength", 0.0)
+	_speed_rect.material = _speed_mat
+	_speed_rect.visible = false
+	ui_root.add_child(_speed_rect)
+
+	letter_top = ColorRect.new()
+	letter_top.color = Color(0.01, 0.0, 0.03, 1.0)
+	letter_top.anchor_left = 0.0
+	letter_top.anchor_right = 1.0
+	letter_top.anchor_top = 0.0
+	letter_top.anchor_bottom = 0.0
+	letter_top.offset_bottom = 0.0
+	letter_top.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	ui_root.add_child(letter_top)
+	letter_bot = ColorRect.new()
+	letter_bot.color = Color(0.01, 0.0, 0.03, 1.0)
+	letter_bot.anchor_left = 0.0
+	letter_bot.anchor_right = 1.0
+	letter_bot.anchor_top = 1.0
+	letter_bot.anchor_bottom = 1.0
+	letter_bot.offset_top = 0.0
+	letter_bot.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	ui_root.add_child(letter_bot)
+
+	super_title = _make_label("", 108, Color(1.0, 0.92, 0.62))
+	super_title.anchor_left = 0.0
+	super_title.anchor_right = 1.0
+	super_title.anchor_top = 0.5
+	super_title.anchor_bottom = 0.5
+	super_title.offset_top = -150.0
+	super_title.offset_bottom = -20.0
+	super_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	super_title.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	super_title.add_theme_constant_override("outline_size", 20)
+	super_title.add_theme_color_override("font_outline_color", Color(0.16, 0.04, 0.10, 0.95))
+	super_title.add_theme_color_override("font_shadow_color", Color(0.0, 0.0, 0.0, 0.6))
+	super_title.add_theme_constant_override("shadow_outline_size", 14)
+	super_title.add_theme_constant_override("shadow_offset_y", 10)
+	super_title.visible = false
+	super_title.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	ui_root.add_child(super_title)
+
+	super_sub = _make_label("SUPER", 34, Color(1.0, 0.66, 0.32))
+	super_sub.anchor_left = 0.0
+	super_sub.anchor_right = 1.0
+	super_sub.anchor_top = 0.5
+	super_sub.anchor_bottom = 0.5
+	super_sub.offset_top = -52.0
+	super_sub.offset_bottom = -10.0
+	super_sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	super_sub.add_theme_constant_override("outline_size", 10)
+	super_sub.add_theme_color_override("font_outline_color", Color(0.10, 0.02, 0.08, 0.95))
+	super_sub.visible = false
+	super_sub.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	ui_root.add_child(super_sub)
+
+func _build_pause_ui():
+	pause_layer = Control.new()
+	_full_rect(pause_layer)
+	pause_layer.mouse_filter = Control.MOUSE_FILTER_STOP
+	pause_layer.process_mode = Node.PROCESS_MODE_ALWAYS
+	pause_layer.visible = false
+	ui_root.add_child(pause_layer)
+
+	var dim = ColorRect.new()
+	_full_rect(dim)
+	dim.color = Color(0.01, 0.0, 0.045, 0.74)
+	dim.mouse_filter = Control.MOUSE_FILTER_STOP
+	pause_layer.add_child(dim)
+
+	var center = CenterContainer.new()
+	_full_rect(center)
+	pause_layer.add_child(center)
+	var panel = PanelContainer.new()
+	panel.add_theme_stylebox_override("panel", _make_panel_style(Color(1.0, 0.72, 0.30), 0.95))
+	center.add_child(panel)
+	var margin = MarginContainer.new()
+	margin.add_theme_constant_override("margin_left", 46)
+	margin.add_theme_constant_override("margin_right", 46)
+	margin.add_theme_constant_override("margin_top", 34)
+	margin.add_theme_constant_override("margin_bottom", 32)
+	panel.add_child(margin)
+	var vb = VBoxContainer.new()
+	vb.add_theme_constant_override("separation", 16)
+	vb.alignment = BoxContainer.ALIGNMENT_CENTER
+	margin.add_child(vb)
+
+	var title = _make_label("PAUSA", 76, Color(1.0, 0.90, 0.60))
+	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	title.add_theme_constant_override("outline_size", 14)
+	title.add_theme_color_override("font_outline_color", Color(0.10, 0.03, 0.10, 0.95))
+	vb.add_child(title)
+
+	pause_info = _make_label("", 21, Color(0.90, 0.92, 1.0))
+	pause_info.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	pause_info.custom_minimum_size = Vector2(520, 0)
+	vb.add_child(pause_info)
+
+	pause_resume_btn = Button.new()
+	pause_resume_btn.text = "CONTINUAR"
+	_style_button(pause_resume_btn, Color(0.08, 0.85, 1.0), 34)
+	pause_resume_btn.custom_minimum_size = Vector2(460, 76)
+	pause_resume_btn.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	pause_resume_btn.pressed.connect(_pause_resume)
+	vb.add_child(pause_resume_btn)
+
+	pause_restart_btn = Button.new()
+	pause_restart_btn.text = "REINICIAR PARTIDA"
+	_style_button(pause_restart_btn, Color(1.0, 0.72, 0.30), 30)
+	pause_restart_btn.custom_minimum_size = Vector2(460, 68)
+	pause_restart_btn.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	pause_restart_btn.pressed.connect(_pause_restart)
+	vb.add_child(pause_restart_btn)
+
+	pause_exit_btn = Button.new()
+	pause_exit_btn.text = "SAIR PARA O MENU"
+	_style_button(pause_exit_btn, Color(0.95, 0.35, 0.50), 30)
+	pause_exit_btn.custom_minimum_size = Vector2(460, 68)
+	pause_exit_btn.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	pause_exit_btn.pressed.connect(_pause_exit)
+	vb.add_child(pause_exit_btn)
+
+	pause_quit_btn = Button.new()
+	pause_quit_btn.text = "FECHAR JOGO"
+	_style_button(pause_quit_btn, Color(0.55, 0.62, 0.75), 28)
+	pause_quit_btn.custom_minimum_size = Vector2(460, 62)
+	pause_quit_btn.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	pause_quit_btn.pressed.connect(_pause_quit)
+	vb.add_child(pause_quit_btn)
+
+	# pause button on the HUD (top center, under the round label)
+	pause_btn = Button.new()
+	pause_btn.text = "II"
+	pause_btn.add_theme_font_override("font", ui_font)
+	pause_btn.add_theme_font_size_override("font_size", 24)
+	pause_btn.add_theme_color_override("font_color", Color(1.0, 0.94, 0.82))
+	pause_btn.add_theme_color_override("font_hover_color", Color.WHITE)
+	pause_btn.add_theme_color_override("font_pressed_color", Color.WHITE)
+	var pn = StyleBoxFlat.new()
+	pn.bg_color = Color(0.06, 0.04, 0.12, 0.72)
+	pn.border_color = Color(1.0, 0.80, 0.52, 0.85)
+	pn.set_border_width_all(2)
+	pn.set_corner_radius_all(28)
+	var ph = pn.duplicate()
+	ph.bg_color = Color(0.24, 0.16, 0.22, 0.9)
+	var pp = pn.duplicate()
+	pp.bg_color = Color(0.45, 0.30, 0.24, 0.95)
+	pause_btn.add_theme_stylebox_override("normal", pn)
+	pause_btn.add_theme_stylebox_override("hover", ph)
+	pause_btn.add_theme_stylebox_override("pressed", pp)
+	pause_btn.add_theme_stylebox_override("focus", ph)
+	pause_btn.focus_mode = Control.FOCUS_NONE
+	pause_btn.anchor_left = 0.5
+	pause_btn.anchor_right = 0.5
+	pause_btn.anchor_top = 0.0
+	pause_btn.anchor_bottom = 0.0
+	pause_btn.offset_left = -23.0
+	pause_btn.offset_right = 23.0
+	pause_btn.offset_top = 58.0
+	pause_btn.offset_bottom = 104.0
+	pause_btn.process_mode = Node.PROCESS_MODE_ALWAYS
+	pause_btn.pressed.connect(_on_pause_pressed)
+	hud_layer.add_child(pause_btn)
+
+func _on_pause_pressed():
+	if _state == "game" and not _match_over:
+		_toggle_pause()
+
+func _toggle_pause():
+	if _paused:
+		_pause_resume()
+	else:
+		_open_pause()
+
+func _open_pause():
+	if _paused or _state != "game":
+		return
+	_paused = true
+	_play_sfx("click")
+	var online = _online and not _offline
+	pause_restart_btn.visible = not online
+	pause_exit_btn.text = "SAIR DA PARTIDA" if online else "SAIR PARA O MENU"
+	pause_info.text = "A partida continua para o outro jogador." if online else "O jogo está pausado."
+	if not online:
+		get_tree().paused = true
+	pause_layer.visible = true
+	pause_layer.modulate.a = 1.0
+
+func _pause_resume():
+	if not _paused:
+		return
+	_paused = false
+	get_tree().paused = false
+	pause_layer.visible = false
+	_play_sfx("click")
+
+func _pause_restart():
+	if _online and not _offline:
+		return
+	_paused = false
+	get_tree().paused = false
+	pause_layer.visible = false
+	_play_sfx("confirm")
+	_round_token += 1
+	_scores = {1: 0, 2: 0}
+	_match_over = false
+	_round = 1
+	_hide_gameover()
+	_begin_round(1)
+
+func _pause_exit():
+	_paused = false
+	get_tree().paused = false
+	pause_layer.visible = false
+	_play_sfx("click")
+	_round_token += 1
+	_leave_network()
+	_show_menu()
+
+func _pause_quit():
+	_play_sfx("click")
+	get_tree().paused = false
+	get_tree().quit()
 
 # ---------------------------------------------------------------- SCREEN STATES
 func _build_showcase():
@@ -865,8 +1282,8 @@ func _build_showcase():
 		add_child(showcase_root)
 	_free_showcase()
 	var specs = [
-		{"peer": 1, "char": 0, "pos": Vector3(-1.25, GROUND_Y, 0), "yaw": PI / 2.0, "color": COLORS[1]},
-		{"peer": 2, "char": 2, "pos": Vector3(1.25, GROUND_Y, 0), "yaw": -PI / 2.0, "color": COLORS[2]},
+		{"peer": 1, "char": 0, "pos": Vector3(-2.65, GROUND_Y, 0), "yaw": PI / 2.0, "color": COLORS[1]},
+		{"peer": 2, "char": 2, "pos": Vector3(-0.35, GROUND_Y, 0), "yaw": -PI / 2.0, "color": COLORS[2]},
 	]
 	for s in specs:
 		var f := Fighter.new()
@@ -899,6 +1316,11 @@ func _free_players():
 	_players.clear()
 
 func _show_menu():
+	_end_super_cinematic(null)
+	_paused = false
+	get_tree().paused = false
+	if pause_layer != null:
+		pause_layer.visible = false
 	_state = "menu"
 	_offline = false
 	_hide_room_select()
@@ -972,6 +1394,7 @@ func _on_touch_action(action: String):
 	var p = _players.get(_local_peer)
 	if p == null:
 		return
+	_haptic(12)
 	match action:
 		"punch":
 			p.try_attack("punch")
@@ -1291,7 +1714,23 @@ func _is_unlocked(idx: int) -> bool:
 	return _unlocked[idx]
 
 # ---------------------------------------------------------------- MAIN LOOP
+func _unhandled_input(event):
+	if event is InputEventKey and event.pressed and not event.echo:
+		if event.keycode == KEY_ESCAPE or event.keycode == KEY_P:
+			if _state == "game" and not _match_over:
+				_toggle_pause()
+				get_viewport().set_input_as_handled()
+
 func _process(delta):
+	if _loading_dots != null and is_instance_valid(_loading_dots):
+		_load_t += delta
+		var nd = int(_load_t * 3.0) % 4
+		_loading_dots.text = "CARREGANDO" + ".".repeat(nd)
+	if _speed_mat != null:
+		_speed_target = move_toward(_speed_target, 0.0, delta * 1.6)
+		_speed_mat.set_shader_parameter("strength", _speed_target)
+		if _speed_rect != null and _speed_target <= 0.001:
+			_speed_rect.visible = false
 	if _host_udp != null:
 		_broadcast_timer -= delta
 		if _broadcast_timer <= 0.0:
@@ -1367,7 +1806,7 @@ func _process(delta):
 				if is_instance_valid(c):
 					c.play_action_anim("punch" if (randi() % 2 == 0) else "kick")
 
-	if combo_label.visible:
+	if combo_label != null and combo_label.visible:
 		_combo_display_timer -= delta
 		if _combo_display_timer <= 0.0:
 			combo_label.visible = false
@@ -1383,26 +1822,38 @@ func _process(delta):
 	_update_camera(delta)
 
 func _update_camera(delta):
+	if camera == null:
+		return
+	_cam_zoom = move_toward(_cam_zoom, 0.0, 3.4 * delta)
 	if _cam_mode != "game" or _state != "game" or _players.is_empty():
 		_menu_t += delta
-		var sway = sin(_menu_t * 0.22) * 0.6
-		var target = Vector3(sway, 2.8 + sin(_menu_t * 0.37) * 0.15, 9.2)
+		var sway = sin(_menu_t * 0.22) * 0.45
+		var target = Vector3(-1.25 + sway, 2.30 + sin(_menu_t * 0.37) * 0.08, 7.15)
 		camera.position = camera.position.lerp(target, 1.0 - exp(-2.0 * delta))
-		camera.look_at(Vector3(0, 1.5, 0), Vector3.UP)
-		camera.fov = lerp(camera.fov, 44.0, 1.0 - exp(-3.0 * delta))
+		camera.look_at(Vector3(-1.25, 2.05, 0), Vector3.UP)
+		camera.fov = lerp(camera.fov, 40.0, 1.0 - exp(-3.0 * delta))
 		camera.h_offset = 0.0
 		camera.v_offset = 0.0
 		_cam_shake = 0.0
+		_cam_focus_x = 0.0
 		return
 	var p1 = _players.get(1)
 	var p2 = _players.get(_client_id) if _online else _players.get(2)
 	if p1 == null or p2 == null:
 		return
 	var mid = (p1.global_position + p2.global_position) * 0.5
-	var target_pos = Vector3(mid.x, 2.5, 8.6)
-	camera.position = camera.position.lerp(target_pos, 1.0 - exp(-5.0 * delta))
-	camera.look_at(Vector3(mid.x, 1.5, 0), Vector3.UP)
-	camera.fov = lerp(camera.fov, 42.0, 1.0 - exp(-5.0 * delta))
+	var sep = absf(p1.global_position.x - p2.global_position.x)
+	var cam_dist = clampf(4.55 + sep * 0.30, 4.95, 6.05) + _cam_zoom * 0.30
+	var fx = mid.x
+	if p1.attacking and not p2.attacking:
+		fx = lerp(mid.x, p1.global_position.x, 0.20)
+	elif p2.attacking and not p1.attacking:
+		fx = lerp(mid.x, p2.global_position.x, 0.20)
+	_cam_focus_x = lerp(_cam_focus_x, fx, 1.0 - exp(-4.5 * delta))
+	var target_pos = Vector3(_cam_focus_x, 2.16, cam_dist)
+	camera.position = camera.position.lerp(target_pos, 1.0 - exp(-5.5 * delta))
+	camera.look_at(Vector3(_cam_focus_x, 1.98, 0), Vector3.UP)
+	camera.fov = lerp(camera.fov, 40.0 + _cam_zoom * 0.55, 1.0 - exp(-5.5 * delta))
 	if _cam_shake > 0.01:
 		camera.h_offset = randf_range(-1.0, 1.0) * _cam_shake * 0.10
 		camera.v_offset = randf_range(-1.0, 1.0) * _cam_shake * 0.10
@@ -1429,8 +1880,8 @@ func _make_fighter(pid: int, char_idx: int, pos: Vector3, yaw: float, local: boo
 
 func _spawn_pos(id: int) -> Vector3:
 	if id == 1:
-		return Vector3(-3.0, GROUND_Y, 0)
-	return Vector3(3.0, GROUND_Y, 0)
+		return Vector3(-2.65, GROUND_Y, 0)
+	return Vector3(2.65, GROUND_Y, 0)
 
 func _spawn_yaw(id: int) -> float:
 	return PI / 2.0 if id == 1 else -PI / 2.0
@@ -1552,6 +2003,7 @@ func begin_match(host_char: int, client_char: int, client_peer_id: int):
 	_begin_round(1)
 
 func _begin_round(n: int):
+	_end_super_cinematic(null)
 	_round = n
 	_round_token += 1
 	var token = _round_token
@@ -1696,16 +2148,31 @@ func _host_handle_attack(peer_id: int, kind: String, yaw: float):
 	attacker.rotation.y = yaw
 	if kind == "ranged":
 		rpc("play_ranged", peer_id, victim_id, yaw)
-	else:
-		rpc("play_action", peer_id, kind, yaw)
+		var to0 = victim.global_position - attacker.global_position
+		to0.y = 0.0
+		to0.z = 0.0
+		if to0.length() <= info.range:
+			_host_apply_hit(peer_id, victim_id, info.damage, info.knock, kind, yaw)
+		return
+	rpc("play_action", peer_id, kind, yaw)
+	# the hit lands on the contact frame of the weapon swing, after the lunge
+	var contact_delay = 0.10 if kind == "punch" else 0.15
+	await get_tree().create_timer(contact_delay).timeout
+	if not _round_active or _match_over or _state != "game":
+		return
+	if not is_instance_valid(attacker) or not is_instance_valid(victim) or attacker.dead or victim.dead:
+		return
 	var to = victim.global_position - attacker.global_position
 	to.y = 0.0
 	to.z = 0.0
 	var dist = absf(to.x)
-	var fwd = Vector3(sin(yaw), 0.0, 0.0)
-	var dot = to.normalized().dot(fwd) if dist > 0.001 else 1.0
-	if dist <= info.range and dot >= info.dot:
+	var fwd = Vector3(signf(sin(yaw)), 0.0, 0.0)
+	var dot = (to.x * fwd.x) / maxf(dist, 0.001) if dist > 0.001 else 1.0
+	var reach = _weapon_reach(attacker.char_idx, kind)
+	if dist <= reach and dot >= -0.20:
 		_host_apply_hit(peer_id, victim_id, info.damage, info.knock, kind, yaw)
+	else:
+		_play_sfx("whoosh", -16.0, 0.9)
 
 func _host_handle_super(peer_id: int, yaw: float):
 	if not _round_active or _match_over or _state != "game":
@@ -1763,6 +2230,10 @@ func apply_hit(attacker_id: int, victim_id: int, dmg: float, dir: Vector3, knock
 	attacker.energy = minf(100.0, attacker.energy + 14.0)
 	victim.energy = minf(100.0, victim.energy + 8.0)
 	victim.on_hit(dmg, dir, knock, is_super, kind)
+	if attacker_id == _local_peer:
+		_haptic(60 if is_super else 26)
+	if victim_id == _local_peer:
+		_haptic(120 if is_super else 62)
 	var hit_pos = victim.global_position + Vector3(0, 1.15, 0)
 	_spawn_burst(hit_pos, Color(1.0, 0.88, 0.38), 30 if is_super else 12, 9.0 if is_super else 4.5, 0.14 if is_super else 0.085)
 	_spawn_shockwave(victim.global_position + Vector3(0, 0.12, 0), Color(1.0, 0.82, 0.40), 4.2 if is_super else 1.7, 0.45 if is_super else 0.22)
@@ -1837,14 +2308,7 @@ func play_super(peer_id: int, yaw: float):
 	p.attacking = true
 	p.attack_timer = 0.88
 	p.play_action_anim("super")
-	_spawn_super_vfx(p.global_position, p.color)
-	spawn_slash_vfx(p.global_position, yaw, p.color, true)
-	spawn_slash_vfx(p.global_position + Vector3(0, 0.22, 0), yaw, Color(1.0, 0.95, 0.65), true)
-	_play_sfx("charge", -4.0, 1.0)
-	_play_sfx("blast", -1.0, 1.0)
-	_flash_screen(Color(1.0, 0.90, 0.60, 0.50))
-	_shake(1.0)
-	_cam_zoom = -7.0
+	_super_cinematic(p)
 	_update_hud()
 
 func _host_round_over(winner_id: int):
@@ -1863,8 +2327,10 @@ func _host_round_over(winner_id: int):
 
 @rpc("authority", "call_local", "reliable")
 func round_over(winner_id: int, scores: Dictionary, match_over: bool):
+	_end_super_cinematic(null)
 	_round_active = false
 	_match_over = match_over
+	_haptic(150 if match_over else 110)
 	_scores = scores.duplicate()
 	for id in _players.keys():
 		var p = _players[id]
@@ -2210,32 +2676,65 @@ func spawn_slam_vfx(pos: Vector3, color: Color):
 	_spawn_burst(pos + Vector3(0, 0.12, 0), color, 12, 3.2, 0.07)
 	_play_sfx("heavy", -10.0, 1.35)
 	_shake(0.28)
+	_haptic(22)
 
 func spawn_slash_vfx(pos: Vector3, yaw: float, color: Color, big: bool = false):
+	var fwd = Vector3(signf(sin(yaw)), 0.0, 0.0)
+	var center = pos + fwd * (1.05 if big else 0.85) + Vector3(0, 1.15, 0)
+	var dir = -1.0 if sin(yaw) >= 0.0 else 1.0
+	_spawn_slash_arc(center, color, 1.30 if big else 0.95, dir * (1.25 if big else 0.95), 0.30 if big else 0.22)
+	_spawn_burst(center, Color(1.0, 0.92, 0.70), 10 if big else 5, 4.5 if big else 2.6, 0.07 if big else 0.05)
+
+func _build_arc_mesh(radius: float, width: float, span: float, segs: int = 20) -> ArrayMesh:
+	var st = SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	for i in segs:
+		var f0 = float(i) / float(segs)
+		var f1 = float(i + 1) / float(segs)
+		var a0 = -span * 0.5 + span * f0
+		var a1 = -span * 0.5 + span * f1
+		var w0 = width * sin(PI * f0)
+		var w1 = width * sin(PI * f1)
+		var d0 = Vector3(cos(a0), sin(a0), 0.0)
+		var d1 = Vector3(cos(a1), sin(a1), 0.0)
+		var in0 = d0 * (radius - w0)
+		var out0 = d0 * (radius + w0)
+		var in1 = d1 * (radius - w1)
+		var out1 = d1 * (radius + w1)
+		st.set_normal(Vector3(0, 0, 1))
+		st.add_vertex(in0)
+		st.add_vertex(out0)
+		st.add_vertex(out1)
+		st.add_vertex(in0)
+		st.add_vertex(out1)
+		st.add_vertex(in1)
+	return st.commit()
+
+func _spawn_slash_arc(center: Vector3, color: Color, size: float, rot_z: float, life: float):
 	var mi = MeshInstance3D.new()
-	var bm = BoxMesh.new()
-	bm.size = Vector3(2.5 if big else 1.55, 0.16 if big else 0.07, 0.02)
-	mi.mesh = bm
+	mi.mesh = _build_arc_mesh(size * 1.15, size * 0.145, 1.9, 20)
 	var mat = StandardMaterial3D.new()
 	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
-	mat.albedo_color = Color(color.r, color.g, color.b, 0.85)
+	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	mat.disable_receive_shadows = true
+	mat.albedo_color = Color(color.r, color.g, color.b, 0.95)
 	mat.emission_enabled = true
 	mat.emission = color
-	mat.emission_energy_multiplier = 2.4
+	mat.emission_energy_multiplier = 2.6
 	mi.material_override = mat
-	var fwd = Vector3(sin(yaw), 0.0, cos(yaw))
-	mi.position = pos + fwd * (1.25 if big else 0.95) + Vector3(0, 1.15, 0)
-	mi.rotation = Vector3(0, 0, -0.95 if not big else -1.25)
+	mi.position = center + Vector3(0, 0, 0.35)
+	mi.rotation = Vector3(0, 0, rot_z)
+	mi.scale = Vector3.ONE * 0.55
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(mi)
-	var dur = 0.30 if big else 0.20
 	var tw = create_tween()
 	tw.set_parallel(true)
-	tw.tween_property(mi, "rotation:z", 0.55, dur).set_ease(Tween.EASE_OUT)
-	tw.tween_property(mi, "scale", Vector3(1.25, 1.9, 1.0), dur).from(Vector3(0.35, 0.6, 1.0)).set_ease(Tween.EASE_OUT)
-	tw.tween_property(mat, "albedo_color:a", 0.0, dur).set_ease(Tween.EASE_IN)
+	tw.tween_property(mi, "scale", Vector3.ONE * 1.15, life).set_trans(Tween.TRANS_QUART).set_ease(Tween.EASE_OUT)
+	tw.tween_property(mi, "rotation:z", rot_z + (0.75 if rot_z >= 0.0 else -0.75), life).set_ease(Tween.EASE_OUT)
+	tw.tween_property(mat, "albedo_color:a", 0.0, life).set_ease(Tween.EASE_IN)
+	tw.tween_property(mat, "emission_energy_multiplier", 0.0, life).set_ease(Tween.EASE_IN)
 	tw.chain().tween_callback(mi.queue_free)
 
 func _spawn_projectile(from: Vector3, to: Vector3, color: Color):
@@ -2352,3 +2851,124 @@ func _demo_fx():
 		_flash_screen(Color(1.0, 0.85, 0.5, 0.18))
 		_shake(0.25)
 	_show_combo(3)
+
+# ---------------------------------------------------------------- SUPER CINEMATIC / HAPTICS
+func _haptic(ms: int):
+	if not _haptic_ready:
+		return
+	Input.vibrate_handheld(ms)
+
+func _weapon_reach(char_idx: int, kind: String) -> float:
+	# [punch, kick] reach in meters, based on the weapon length
+	var table := [
+		[2.40, 2.85], # katana
+		[2.15, 2.65], # gauntlets
+		[2.70, 3.30], # flail
+		[2.35, 2.95], # kunai
+		[2.25, 2.85], # blaster
+	]
+	var row = table[char_idx % 5]
+	return float(row[0]) if kind == "punch" else float(row[1])
+
+func _letterbox(on: bool):
+	if letter_top == null:
+		return
+	var h = 60.0 if on else 0.0
+	var tw = create_tween()
+	tw.set_parallel(true)
+	tw.tween_property(letter_top, "offset_bottom", h, 0.20).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
+	tw.tween_property(letter_bot, "offset_top", -h, 0.20).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
+
+func _show_super_title(text: String, color: Color):
+	if super_title == null:
+		return
+	super_title.text = text.to_upper()
+	super_sub.text = "SUPER  •  " + text.to_upper()
+	super_title.add_theme_color_override("font_color", Color(1.0, 0.94, 0.68).lerp(Color(color.r, color.g, color.b), 0.20).lightened(0.12))
+	super_title.visible = true
+	super_sub.visible = true
+	super_title.modulate.a = 1.0
+	super_sub.modulate.a = 1.0
+	super_title.pivot_offset = Vector2(super_title.size.x * 0.5, super_title.size.y * 0.5)
+	super_title.scale = Vector2(1.5, 1.5)
+	super_title.rotation = -0.05
+	var tw = create_tween()
+	tw.set_parallel(true)
+	tw.tween_property(super_title, "scale", Vector2(1.0, 1.0), 0.22).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	tw.tween_property(super_title, "rotation", 0.0, 0.22).set_ease(Tween.EASE_OUT)
+	tw.chain().tween_interval(0.95)
+	tw.chain().tween_property(super_title, "modulate:a", 0.0, 0.25)
+	tw.parallel().tween_property(super_sub, "modulate:a", 0.0, 0.25)
+
+func _end_super_cinematic(p):
+	_super_token += 1
+	Engine.time_scale = 1.0
+	_speed_target = 0.0
+	_letterbox(false)
+	if super_title != null:
+		super_title.visible = false
+		super_sub.visible = false
+	if sunset != null:
+		sunset.set_super_dark(false)
+	if p != null and is_instance_valid(p):
+		p.set_shadow_form(false)
+	for id in _players.keys():
+		var f = _players[id]
+		if is_instance_valid(f):
+			f.set_shadow_form(false)
+
+func _super_cinematic(p: Fighter):
+	_super_token += 1
+	var token = _super_token
+	var char_info = CHARACTERS[p.char_idx % CHARACTERS.size()]
+	var col: Color = p.color
+	if p.peer_id == _local_peer:
+		_haptic(45)
+	if _speed_rect != null:
+		_speed_rect.visible = true
+		_speed_mat.set_shader_parameter("line_color", Color(1.0, 0.88, 0.58).lerp(Color(col.r, col.g, col.b), 0.35))
+	_speed_target = 1.0
+	_letterbox(true)
+	_show_super_title(char_info.super, col)
+	if sunset != null:
+		sunset.set_super_dark(true)
+	p.set_shadow_form(true)
+	p.super_lock = true
+	_spawn_super_vfx(p.global_position, col)
+	_spawn_super_vfx(p.global_position + Vector3(0, 0.04, 0), Color(1.0, 0.92, 0.60))
+	_play_sfx("charge", -2.0, 0.88)
+	_play_sfx("whoosh", -6.0, 0.7)
+	# dramatic slow motion
+	Engine.time_scale = 0.28
+	await get_tree().create_timer(0.50, true, false, true).timeout
+	Engine.time_scale = 1.0
+	if token != _super_token or not is_instance_valid(p):
+		return
+	var fwd = Vector3(signf(sin(p.rotation.y)), 0.0, 0.0)
+	var center = p.global_position + fwd * 1.20 + Vector3(0, 1.15, 0)
+	_cam_zoom = -7.0
+	var angles := [-0.95, 0.80, -0.40, 1.10, 0.05, -0.65]
+	for i in angles.size():
+		if token != _super_token or not is_instance_valid(p):
+			return
+		_spawn_slash_arc(center + Vector3(randf_range(-0.3, 0.3), randf_range(-0.55, 0.5), 0.0), Color(1.0, 0.95, 0.72).lerp(col, 0.35), 1.75 + 0.25 * float(i % 2), float(angles[i]), 0.30)
+		_spawn_burst(center + Vector3(randf_range(-0.4, 0.4), randf_range(-0.4, 0.4), 0.0), Color(1.0, 0.9, 0.62), 9, 7.5, 0.09)
+		_flash_light(center, Color(1.0, 0.82, 0.48), 5.5, 0.16)
+		_shake(0.32)
+		_play_sfx("whoosh", -3.0, randf_range(1.15, 1.75))
+		await get_tree().create_timer(0.072, true, false, true).timeout
+	if token != _super_token:
+		return
+	_spawn_shockwave(p.global_position + Vector3(0, 0.14, 0), Color(1.0, 0.92, 0.58), 7.0, 0.45)
+	_spawn_shockwave(p.global_position + Vector3(0, 0.16, 0), col, 5.2, 0.34)
+	_spawn_burst(center, Color(1.0, 0.96, 0.72), 48, 13.0, 0.17)
+	_flash_screen(Color(1.0, 0.93, 0.62, 0.58))
+	_flash_light(center, Color(1.0, 0.9, 0.6), 9.0, 0.45)
+	_shake(1.0)
+	_cam_zoom = -8.0
+	_haptic(95)
+	_play_sfx("blast", -1.0, 0.95)
+	_play_sfx("heavy", -2.0, 0.8)
+	await get_tree().create_timer(0.55, true, false, true).timeout
+	if token == _super_token:
+		_end_super_cinematic(p)

@@ -2,9 +2,11 @@
 
 Jogo de luta 2D lateral (personagens 3D, câmera de lado) PvP 1v1 para dois jogadores na mesma rede Wi-Fi, modo offline contra IA, desbloqueio por XP e armas visíveis na mão. Feito em Godot 4.8 (GL Compatibility), com exportação nativa para Android.
 
+A partir da 2.1.0 o jogo se passa em uma arena ao entardecer: céu com sol, nuvens e montanhas em camadas, pagodes, árvores, portal (torii), lanternas, estandartes e partículas (brasas, folhas e pássaros).
+
 ## Como jogar
 
-1. Instale o APK da release (ex.: `NeonClash2.0.1.apk`) nos dois celulares Android.
+1. Instale o APK da release (ex.: `NeonClash2.1.0.apk`) nos dois celulares Android.
 2. Conecte os dois celulares na mesma rede Wi-Fi.
 3. Em um aparelho, toque em **CRIAR SALA**. O jogo mostra "SALA CRIADA" e fica aguardando.
 4. No outro aparelho, abra o jogo e toque em **ENTRAR NA SALA**.
@@ -22,11 +24,13 @@ O primeiro a vencer 3 rounds ganha a partida. Use **REVANCHE** no fim para jogar
   - Baixo: esquiva (passo para trás no chão, queda rápida no ar).
   - Empurrar duas vezes para o mesmo lado: dash para esquerda/direita.
 - **Botões (lado direito, só ícones):**
-  - **Soco**: golpe rápido e combos.
+  - **Soco**: golpe rápido com a arma.
   - **Chute**: golpe mais forte e maior alcance.
   - **Tiro**: ataque à distância.
   - **Super**: golpe especial com lâminas de energia (quando a barra estiver cheia).
+- **Pausa:** botão **II** no topo da tela. Abre CONTINUAR, REINICIAR PARTIDA, SAIR PARA O MENU e FECHAR JOGO (no modo online o jogo não congela para o outro jogador).
 - Durante ataques e super o personagem continua livre para andar, pular e atacar sem cooldown de movimento.
+- O celular vibra ao acertar, ao levar dano, no super, na queda e no K.O.
 
 **Teclado (teste no PC):**
 
@@ -37,19 +41,25 @@ O primeiro a vencer 3 rounds ganha a partida. Use **REVANCHE** no fim para jogar
 - `U` ou `E`: ataque à distância
 - `Espaço` ou `Shift`: dash
 - `L` ou `O`: super
-- `Esc`: pausar / sair
+- `Esc` ou `P`: pausar / continuar
 
-## Personagens e armas
+## Personagens, armas e golpes
 
-| Personagem | Arma visual | Super |
-| --- | --- | --- |
-| SAMURAI | Katana | Corte Relâmpago |
-| ROBÔ | Manoplas de energia | Punho de Ferro |
-| ANDROIDE | Mangual de corrente | Pulso de Energia |
-| NINJA | Kunai dupla | Vendaval |
-| SOLDADO | Blaster | Tiro de Canhão |
+Os golpes saem da arma: o braço é animado por um modificador de esqueleto (`weapon_swing.gd`) que faz o corte horizontal, o corte de cima para baixo, a mira e o super com a arma na mão. A arma ainda tem inércia (arrasto) e rastro de luz (trail). O dano é calculado no momento do contato, com o alcance da arma e a investida do golpe.
 
-Cada arma é presa à mão do osso da mão e acompanha as animações. No super aparecem lâminas de energia nas duas mãos.
+| Personagem | Arma visual | Ataque (soco / chute) | Super |
+| --- | --- | --- | --- |
+| SAMURAI | Katana | corte crescente / corte de cima | Corte Relâmpago |
+| ROBÔ | Manoplas de energia | jab com manopla / jab forte | Punho de Ferro |
+| ANDROIDE | Mangual de corrente | giro do mangual / golpe de cima | Pulso de Energia |
+| NINJA | Kunai dupla | corte lateral (duas mãos) / corte de cima | Vendaval |
+| SOLDADO | Blaster | coronhada / golpe de cima | Tiro de Canhão |
+
+No super o cenário escurece (modo sombra), o tempo fica lento, aparecem faixas de cinema, linhas de velocidade, o nome do golpe e uma sequência de cortes de luz.
+
+## Tela de carregamento
+
+O app mostra a arte de abertura (splash) do engine e depois uma tela de carregamento com barra de progresso e dicas, enquanto a cena principal é carregada em segundo plano. A tela preta não aparece mais na abertura.
 
 ## Rede
 
@@ -60,13 +70,17 @@ Cada arma é presa à mão do osso da mão e acompanha as animações. No super 
 
 ## Estrutura
 
-- `main.gd`: menu, HUD, rede, combate, rounds, câmera e efeitos
-- `player.gd`: personagem, animações, ataque, dash, super, dano e KO
-- `weapon_rig.gd`: armas procedurais presas às mãos e lâminas de energia do super
+- `loader.tscn` / `loader.gd`: tela de carregamento com barra de progresso
+- `main.gd`: menu, HUD, rede, combate, rounds, câmera, super cinematográfico, pausa, pausa tátil e efeitos
+- `sunset_world.gd`: cenário procedural ao entardecer (céu, montanhas, palco, portal, lanternas, partículas)
+- `player.gd`: personagem, animações, investida, ataque, dash, super, dano, KO e modo sombra
+- `weapon_rig.gd`: armas procedurais presas às mãos, inércia e rastro de lâmina
+- `weapon_swing.gd`: modificador de esqueleto que executa o golpe com a arma
 - `touch_controls.gd`: joystick completo (esquerda) e 4 botões com ícones (direita)
 - `hud_bar.gd`: barras de HP e energia
-- `shaders/`: grade neon do ringue e vinheta
-- `assets/`: arena, personagens, áudios e fonte
+- `shaders/`: céu do entardecer, faixas de velocidade, estandarte, feixes de luz e vinheta
+- `assets/`: personagens, áudios, fonte, ícones e arte de abertura (`assets/ui/splash.png`)
+- `reference/`: prints de batalha do Shadow Fight 3 usados só como referência visual (não fazem parte do APK e não são versionados)
 - `export_presets.cfg`: preset de exportação Android (`com.sysarchx.neonclash`)
 - `CREDITS.md`: autores e licenças dos recursos
 
@@ -74,12 +88,12 @@ Cada arma é presa à mão do osso da mão e acompanha as animações. No super 
 
 Requisitos: Godot 4.8, templates de exportação Android 4.8, Android SDK, JDK 17.
 
-O nome do APK segue a versão do jogo: `NeonClash<versão>.apk` (ex.: `NeonClash2.0.1.apk`).
+O nome do APK segue a versão do jogo: `NeonClash<versão>.apk` (ex.: `NeonClash2.1.0.apk`).
 Ao subir uma versão nova:
 1. Atualize `config/version` em `project.godot`.
 2. Atualize `version/code`, `version/name` e `export_path` em `export_presets.cfg`.
 3. Gere o APK, alinhe e assine.
-4. Crie uma release nova para a versão (ex.: `v2.0.1`) e anexe o APK com o nome da versão. Não substitua releases antigas.
+4. Crie uma release nova para a versão (ex.: `v2.1.0`) e anexe o APK com o nome da versão. Não substitua releases antigas.
 
 ```bash
 # importar recursos
@@ -87,13 +101,13 @@ Ao subir uma versão nova:
 
 # gerar APK de debug
 ~/godot/Godot_v4.8-stable_linux.x86_64 --headless --path . \
-  --export-debug "Android" build/NeonClash2.0.1.apk
+  --export-debug "Android" build/NeonClash2.1.0.apk
 
 # alinhar e assinar
-zipalign -f -p 4 build/NeonClash2.0.1.apk build/NeonClash2.0.1_aligned.apk
+zipalign -f -p 4 build/NeonClash2.1.0.apk build/NeonClash2.1.0_aligned.apk
 apksigner sign --ks ~/.android/debug.keystore --ks-pass pass:android \
-  --key-pass pass:android --out build/NeonClash2.0.1.apk build/NeonClash2.0.1_aligned.apk
-apksigner verify build/NeonClash2.0.1.apk
+  --key-pass pass:android --out build/NeonClash2.1.0.apk build/NeonClash2.1.0_aligned.apk
+apksigner verify build/NeonClash2.1.0.apk
 ```
 
 Perfis de teste por linha de comando:

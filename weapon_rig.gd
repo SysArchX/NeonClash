@@ -10,6 +10,21 @@ var glow_mats: Array = []
 var super_blade: Node3D
 var super_outer_mat: StandardMaterial3D
 
+# physics + trail
+var _base_rot := Vector3.ZERO
+var _lag := Vector3.ZERO
+var _prev_pos := Vector3.ZERO
+var _has_prev := false
+var trail: MeshInstance3D
+var _trail_mesh: ImmediateMesh
+var _trail_mat: StandardMaterial3D
+var _trail_samples: Array = []
+var _trail_base := Vector3(0, 0, 0.15)
+var _trail_tip := Vector3(0, 0, 1.2)
+var _trail_last_tip := Vector3.ZERO
+var _trail_has := false
+var _trail_color := Color(1.0, 0.9, 0.7)
+
 static func build_for(char_idx: int, tint_color: Color, side: String) -> WeaponRig:
 	var rig := WeaponRig.new()
 	rig.tint = tint_color
@@ -190,6 +205,95 @@ func _build(char_idx: int, side: String) -> void:
 			if side == "right":
 				_build_blaster()
 	_build_super_blade()
+	_base_rot = rotation
+	match char_idx:
+		0:
+			_trail_base = Vector3(0, 0.02, 0.16)
+			_trail_tip = Vector3(0, 0.085, 1.24)
+		1:
+			_trail_base = Vector3(0, 0, 0.0)
+			_trail_tip = Vector3(0, 0, 0.30)
+		2:
+			_trail_base = Vector3(0, 0, 0.12)
+			_trail_tip = Vector3(0, 0, 0.86)
+		3:
+			_trail_base = Vector3(0, 0, 0.0)
+			_trail_tip = Vector3(0, 0, 0.52)
+		4:
+			_trail_base = Vector3(0, 0.01, 0.20)
+			_trail_tip = Vector3(0, 0.01, 0.80)
+	_trail_color = tint.lightened(0.35)
+	_setup_trail()
+
+func _setup_trail() -> void:
+	_trail_mesh = ImmediateMesh.new()
+	_trail_mat = StandardMaterial3D.new()
+	_trail_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_trail_mat.vertex_color_use_as_albedo = true
+	_trail_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_trail_mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	_trail_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	_trail_mat.disable_receive_shadows = true
+	_trail_mat.albedo_color = Color(1, 1, 1, 1)
+	trail = MeshInstance3D.new()
+	trail.top_level = true
+	trail.mesh = _trail_mesh
+	trail.material_override = _trail_mat
+	trail.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	trail.extra_cull_margin = 4.0
+	add_child(trail)
+
+func _process(delta: float) -> void:
+	# swing inertia: the weapon lags behind the hand and catches up with a spring
+	var gp = global_position
+	if not _has_prev:
+		_prev_pos = gp
+		_has_prev = true
+	var vel_world = (gp - _prev_pos) / maxf(delta, 0.0001)
+	_prev_pos = gp
+	if vel_world.length() > 30.0:
+		vel_world = vel_world.normalized() * 30.0
+	var local_vel = global_transform.basis.inverse() * vel_world
+	var target = Vector3(
+		clampf(-local_vel.z * 0.030, -0.55, 0.55),
+		clampf(local_vel.x * 0.024, -0.42, 0.42),
+		clampf(-local_vel.y * 0.018, -0.30, 0.30)
+	)
+	_lag = _lag.lerp(target, 1.0 - exp(-13.0 * delta))
+	rotation = _base_rot + _lag
+	_update_trail(delta)
+
+func _update_trail(delta: float) -> void:
+	if _trail_mesh == null:
+		return
+	trail.global_transform = Transform3D.IDENTITY
+	var gt = global_transform
+	var pb = gt * _trail_base
+	var pt = gt * _trail_tip
+	var tip_speed = 0.0
+	if _trail_has:
+		tip_speed = (pt - _trail_last_tip).length() / maxf(delta, 0.0001)
+	_trail_last_tip = pt
+	_trail_has = true
+	if tip_speed > 2.2:
+		_trail_samples.push_front([pb, pt, 0.17, 0.17])
+		if _trail_samples.size() > 24:
+			_trail_samples.resize(24)
+	for s in _trail_samples:
+		s[2] -= delta
+	while _trail_samples.size() > 0 and float(_trail_samples[_trail_samples.size() - 1][2]) <= 0.0:
+		_trail_samples.pop_back()
+	_trail_mesh.clear_surfaces()
+	if _trail_samples.size() < 2:
+		return
+	_trail_mesh.surface_begin(Mesh.PRIMITIVE_TRIANGLE_STRIP)
+	for s in _trail_samples:
+		var a = clampf(float(s[2]) / float(s[3]), 0.0, 1.0)
+		_trail_mesh.surface_set_color(Color(_trail_color.r, _trail_color.g, _trail_color.b, a * 0.55))
+		_trail_mesh.surface_add_vertex(s[0])
+		_trail_mesh.surface_set_color(Color(1.0, 1.0, 1.0, a * 0.85))
+		_trail_mesh.surface_add_vertex(s[1])
+	_trail_mesh.surface_end()
 
 func _build_katana() -> void:
 	rotation = Vector3(-0.34, 0.0, 0.0)
@@ -306,8 +410,12 @@ func update_glow(t: float, super_active: bool, ready: bool) -> void:
 	var boost := 0.0
 	if super_active:
 		boost = 2.6 + 0.6 * sin(t * 18.0)
+		_trail_color = Color(1.0, 0.88, 0.55).lerp(tint.lightened(0.5), 0.35)
 	elif ready:
 		boost = 0.9 + 0.5 * sin(t * 5.0)
+		_trail_color = tint.lightened(0.4)
+	else:
+		_trail_color = tint.lightened(0.3)
 	for entry in glow_mats:
 		var m: StandardMaterial3D = entry[0]
 		var base: float = entry[1]

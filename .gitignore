@@ -1,2 +1,5 @@
 .godot/
-build/*.idsig
+build/
+reference/
+shot_*.png
+inspect_bones.gd
