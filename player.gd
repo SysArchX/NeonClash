@@ -137,6 +137,10 @@ func _ready():
 	target_yaw = rotation.y
 	_build_ground_fx()
 
+	# discreet name tag above the fighter (VOCÊ / INIMIGO)
+	if main != null:
+		_add_name_tag()
+
 func _setup_animations() -> void:
 	for name in anim.get_animation_list():
 		var a = anim.get_animation(name)
@@ -190,6 +194,26 @@ func _setup_weapons() -> void:
 			att.add_child(rig)
 			weapon_rigs.append(rig)
 
+
+func _add_name_tag() -> void:
+	var tag := Label3D.new()
+	tag.name = "NameTag"
+	tag.text = "VOCÊ" if is_local else "INIMIGO"
+	tag.font_size = 20
+	tag.outline_size = 4
+	tag.modulate = Color(1.0, 1.0, 1.0, 0.50)
+	tag.outline_modulate = Color(0.0, 0.0, 0.0, 0.80)
+	tag.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	tag.position = Vector3(0, 2.18, 0)
+	tag.render_priority = 20
+	tag.fixed_size = true
+	tag.pixel_size = 0.0032
+	tag.double_sided = true
+	if is_local:
+		tag.modulate = Color(0.55, 0.95, 1.0, 0.50)
+	else:
+		tag.modulate = Color(1.0, 0.55, 0.70, 0.50)
+	add_child(tag)
 
 func _build_ground_fx() -> void:
 	# soft dark contact shadow (keeps the fighter glued to the floor)
