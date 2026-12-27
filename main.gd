@@ -1913,16 +1913,16 @@ func _update_camera(delta):
 		return
 	var mid = (p1.global_position + p2.global_position) * 0.5
 	var sep = absf(p1.global_position.x - p2.global_position.x)
-	var cam_dist = clampf(4.85 + sep * 0.28, 5.15, 6.15) + _cam_zoom * 0.30
+	var cam_dist = clampf(6.4 + sep * 0.32, 6.8, 8.0) + _cam_zoom * 0.30
 	var fx = mid.x
 	if p1.attacking and not p2.attacking:
 		fx = lerp(mid.x, p1.global_position.x, 0.20)
 	elif p2.attacking and not p1.attacking:
 		fx = lerp(mid.x, p2.global_position.x, 0.20)
 	_cam_focus_x = lerp(_cam_focus_x, fx, 1.0 - exp(-4.5 * delta))
-	var target_pos = Vector3(_cam_focus_x, 1.74, cam_dist)
+	var target_pos = Vector3(_cam_focus_x, 1.6, cam_dist)
 	camera.position = camera.position.lerp(target_pos, 1.0 - exp(-5.5 * delta))
-	camera.look_at(Vector3(_cam_focus_x, 0.80, 0), Vector3.UP)
+	camera.look_at(Vector3(_cam_focus_x, 0.95, 0), Vector3.UP)
 	camera.fov = lerp(camera.fov, 40.0 + _cam_zoom * 0.55, 1.0 - exp(-5.5 * delta))
 	if _cam_shake > 0.01:
 		camera.h_offset = randf_range(-1.0, 1.0) * _cam_shake * 0.10

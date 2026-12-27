@@ -4,8 +4,7 @@ Todos os recursos de terceiros usados neste jogo são CC0 1.0 (domínio público
 
 | Recurso | Autor / Origem | Licença | Link |
 |---|---|---|---|
-| Personagens 3D animados (KayKit Character Pack Adventures 1.0 e Skeletons 1.0: 9 lutadores, mesmo rig e animações) | Kay Lousberg (KayKit) | CC0 1.0 | https://kaylousberg.itch.io/kaykit-adventurers https://kaylousberg.itch.io/kaykit-skeletons |
-| Armas dos esqueletos (Skeleton_Blade, Skeleton_Axe, Skeleton_Staff, Skeleton_Shield_Small_A, Skeleton_Crossbow) | Kay Lousberg (KayKit) | CC0 1.0 | https://kaylousberg.itch.io/kaykit-skeletons |
+| Personagens 3D animados (modelos humanos originais: SAMURAI, ROBÔ, ANDROIDE, NINJA, SOLDADO) | Projeto Neon Clash | - | - |
 | Arena antiga "Fight Night Stage" (não usada desde a 2.1.0) | 3dassets.dev | CC0 1.0 | https://3dassets.dev/assets/martial-arts-dojo-and-fight-stages-fight-394bf497-starter-scene |
 | Cenário ao entardecer (céu, montanhas, palco, portal, lanternas, partículas) | Construído por código neste projeto (`sunset_world.gd`) | — | — |
 | Arte de abertura / carregamento (`assets/ui/splash.png`) | Gerada para este projeto | — | — |

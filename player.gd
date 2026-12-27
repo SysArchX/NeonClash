@@ -1,6 +1,9 @@
 extends CharacterBody3D
 class_name Fighter
 
+const _WS = preload("res://weapon_swing.gd")
+const _WR = preload("res://weapon_rig.gd")
+
 # KayKit fighter: every character shares the same rig and clip names, so each
 # strike is a real weapon swing / cast / shot from the pack. Grounded on y=0
 # with a soft contact shadow; weapons come from the model handslots and the
@@ -15,12 +18,10 @@ const FRICTION := 32.0
 const GRAVITY := 24.0
 const JUMP_V := 8.6
 const SKILL_LOCK := 0.44
-const MODEL_SCALE := 0.72
+const MODEL_SCALE := 1.0
 
 const LOOP_ANIMS := [
-	"Idle", "Idle_B", "Idle_Combat", "Walking_A", "Walking_B", "Walking_C",
-	"Running_A", "Running_B", "Running_Strafe_Left", "Running_Strafe_Right",
-	"Blocking", "Jump_Idle", "2H_Melee_Idle", "Unarmed_Idle", "Spellcasting", "Unarmed_Pose",
+	"idle-a", "walk", "jog", "jump-2", "backflip", "cheer-two-arms",
 ]
 
 var main: Node
@@ -54,6 +55,8 @@ var remote_anim_state := 0
 
 var anim: AnimationPlayer
 var skel: Skeleton3D
+var swing: Node
+var weapon_rigs: Array = []
 var trail: WeaponTrail
 var model: Node3D
 var shape_node: CollisionShape3D
@@ -107,8 +110,8 @@ func _ready():
 	anim = model.find_child("AnimationPlayer", true, false) as AnimationPlayer
 	if anim:
 		_setup_animations()
-		anim.play("Idle")
-		_current_anim = "Idle"
+		anim.play("idle-a")
+		_current_anim = "idle-a"
 	var meshes = model.find_children("*", "MeshInstance3D", true, false)
 	_meshes = meshes
 	flash_mat = StandardMaterial3D.new()
@@ -164,72 +167,23 @@ func _setup_weapons() -> void:
 	var skels = model.find_children("*", "Skeleton3D", true, false)
 	if not skels.is_empty():
 		skel = skels[0] as Skeleton3D
-	var show: Array = def.get("show", [])
-	# hide every hand accessory that this fighter does not use
-	for slot_name in ["handslot_r", "handslot_l"]:
-		var slot = _handslot(slot_name)
-		if slot == null:
-			continue
-		for ch in slot.get_children():
-			if ch is MeshInstance3D:
-				var keep = str(ch.name) in show
-				(ch as MeshInstance3D).visible = keep
-				if keep:
-					_weapon_meshes.append(ch)
-	# extra weapons for characters whose model has none (skeletons)
-	var extra: Array = def.get("extra", [])
-	for ex in extra:
-		var slot_name = "handslot_r" if ex.slot == "r" else "handslot_l"
-		var slot = _handslot(slot_name)
-		if slot == null:
-			continue
-		var wps = load(ex.path)
-		if wps == null:
-			continue
-		var wn = wps.instantiate() as Node3D
-		if wn == null:
-			continue
-		var t: String = ex.get("type", "weapon")
-		match t:
-			"shield":
-				wn.position = Vector3(0, 0.02, 0.16)
-				wn.rotation = Vector3.ZERO
-			"crossbow":
-				wn.position = Vector3(-0.1, -0.01, 0)
-				wn.rotation = Vector3(0, PI * 0.5, 0)
-			"offhand":
-				wn.position = Vector3(0, 0.03, 0)
-				wn.rotation = Vector3.ZERO
-			_:
-				wn.position = Vector3(0, 0.03, 0)
-				wn.rotation = Vector3(0, -PI, 0)
-		if ex.has("scale"):
-			wn.scale = Vector3.ONE * float(ex.scale)
-		slot.add_child(wn)
-		var wm = wn as MeshInstance3D
-		if wm == null:
-			var found = wn.find_children("*", "MeshInstance3D", true, false)
-			if not found.is_empty():
-				wm = found[0]
-		if wm != null:
-			_weapon_meshes.append(wm)
-			if t == "weapon" or t == "crossbow":
-				weapon_node = wm
-	# preferred trail weapon: right-hand main weapon
-	if weapon_node == null:
-		for wm in _weapon_meshes:
-			if str(wm.name) in ["1H_Sword", "2H_Sword", "2H_Axe", "1H_Axe", "2H_Staff", "1H_Wand", "Knife", "1H_Crossbow", "Skeleton_Blade", "Skeleton_Axe", "Skeleton_Staff"]:
-				weapon_node = wm
-				break
-	if weapon_node == null and not _weapon_meshes.is_empty():
-		weapon_node = _weapon_meshes[0]
-	# the extra weapon instances keep their gltf node names (Skeleton_Blade etc.)
-	if weapon_node != null:
-		trail = WeaponTrail.new()
-		trail.name = "WeaponTrail"
-		add_child(trail)
-		trail.tint = color
-		trail.setup(weapon_node)
+	# attach procedural weapons to hand bones (old human rigs)
+	if skel != null:
+		swing = _WS.new()
+		swing.name = "WeaponSwing"
+		skel.add_child(swing)
+		swing.setup(char_idx, skel)
+		for hand in ["RightHand", "LeftHand"]:
+			if skel.find_bone(hand) < 0:
+				continue
+			var att = BoneAttachment3D.new()
+			att.name = "WeaponAttach_" + hand
+			skel.add_child(att)
+			att.bone_name = hand
+			var rig = _WR.build_for(char_idx, color, "right" if hand == "RightHand" else "left")
+			att.add_child(rig)
+			weapon_rigs.append(rig)
+
 
 func _build_ground_fx() -> void:
 	# soft dark contact shadow (keeps the fighter glued to the floor)
@@ -429,6 +383,8 @@ func play_action_anim(kind: String):
 	anim.play(clip_n, 0.06, float(info.speed))
 	attacking = true
 	attack_timer = maxf(attack_timer, float(info.lock))
+	if swing != null:
+		swing.start(kind, _attack_duration(kind))
 	start_lunge(kind)
 
 func play_hit_anim() -> void:
@@ -498,9 +454,9 @@ func try_jump():
 	guarding = false
 	vel_y = JUMP_V
 	on_ground = false
-	if anim and anim.has_animation("Jump_Start"):
-		_current_anim = "Jump_Start"
-		anim.play("Jump_Start", 0.06, 1.5)
+	if anim and anim.has_animation("jump-2"):
+		_current_anim = "jump-2"
+		anim.play("jump-2", 0.06, 1.3)
 	if main:
 		main._play_sfx("dash", -10.0, 1.25)
 	_send_state()
@@ -634,7 +590,7 @@ func try_guard_remote(on: bool):
 		guarding = false
 		if _current_anim == "Blocking":
 			_current_anim = ""
-			play_loop("Idle")
+			play_loop("idle-a")
 	if main:
 		main.local_guard(peer_id, on)
 
@@ -690,7 +646,7 @@ func try_guard(on: bool):
 			guarding = false
 			if _current_anim == "Blocking":
 				_current_anim = ""
-				play_loop("Idle")
+				play_loop("idle-a")
 			if main:
 				main.local_guard(peer_id, false)
 			_send_state()
@@ -727,19 +683,19 @@ func _start_dash(dir: Vector3):
 	attack_timer = 0.0
 	attacking = false
 	super_lock = false
-	var clip_n := "Dodge_Backward"
+	var clip_n := "backflip"
 	if main and main.opponent(self):
 		var to = main.opponent(self).global_position - global_position
 		var fwd = signf(sin(rotation.y)) * signf(to.x) if absf(sin(rotation.y)) > 0.1 else 1.0
 		if absf(dir.x) > 0.2 and absf(to.x) > 0.5:
 			# moving toward the opponent = forward roll, away = backstep
 			if signf(dir.x) == signf(to.x):
-				clip_n = "Dodge_Forward"
+				clip_n = "backflip"
 			else:
-				clip_n = "Dodge_Backward"
+				clip_n = "backflip"
 	if anim and anim.has_animation(clip_n):
 		_current_anim = clip_n
-		anim.play(clip_n, 0.05, 2.2)
+		anim.play(clip_n, 0.05, 2.4)
 	if main:
 		main._play_sfx("dash", -5.0, randf_range(0.95, 1.08))
 		main.spawn_dash_vfx(global_position, color)
@@ -811,6 +767,8 @@ func _die():
 	dash_timer = 0.0
 	lunge_vel = Vector3.ZERO
 	set_shadow_form(false)
+	if swing != null:
+		swing.stop()
 	velocity = Vector3.ZERO
 	knock_vel = Vector3.ZERO
 	if _recoil_tween and _recoil_tween.is_valid():
@@ -823,6 +781,11 @@ func _die():
 		_die_timer = 0.75
 	elif anim:
 		anim.stop()
+		if pivot:
+			var tw = create_tween()
+			tw.set_parallel(true)
+			tw.tween_property(pivot, "rotation:x", -PI * 0.5, 0.45).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+			tw.tween_property(pivot, "position:y", 0.24, 0.45).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
 
 func reset(pos: Vector3, yaw: float):
 	if _recoil_tween and _recoil_tween.is_valid():
@@ -854,6 +817,8 @@ func reset(pos: Vector3, yaw: float):
 	_die_timer = 0.0
 	lunge_vel = Vector3.ZERO
 	_shadow_form = false
+	if swing != null:
+		swing.stop()
 	for m in _meshes:
 		if is_instance_valid(m):
 			m.material_overlay = null
@@ -869,8 +834,8 @@ func reset(pos: Vector3, yaw: float):
 	_current_anim = ""
 	if anim:
 		anim.stop()
-		anim.play("Idle", 0.1)
-		_current_anim = "Idle"
+		anim.play("idle-a", 0.1)
+		_current_anim = "idle-a"
 
 func _send_state():
 	if main == null:
@@ -930,8 +895,9 @@ func _clamp_position():
 	global_position.y = maxf(global_position.y, GROUND_Y)
 
 func _update_weapon_glow():
-	if trail != null:
-		trail.set_boost(_time, super_lock, energy >= 100.0)
+	for rig in weapon_rigs:
+		if rig != null:
+			rig.update_glow(_time, super_lock, energy >= 100.0)
 
 func _update_locomotion_anim():
 	var sp = Vector2(velocity.x, velocity.z).length()
@@ -939,14 +905,14 @@ func _update_locomotion_anim():
 		return
 	# keep the walk/jump animation while airborne
 	if not on_ground and anim and anim.has_animation("Jump_Idle"):
-		play_loop("Jump_Idle", 0.12)
+		play_loop("idle-a", 0.12)
 		return
 	if sp > 3.3:
-		play_loop("Running_A", 0.12)
+		play_loop("jog", 0.12)
 	elif sp > 0.4:
-		play_loop("Walking_A", 0.12)
+		play_loop("walk", 0.12)
 	else:
-		play_loop("Idle", 0.16)
+		play_loop("idle-a", 0.16)
 
 func _process(delta):
 	_time += delta
@@ -1007,7 +973,7 @@ func _process(delta):
 			if guarding:
 				play_loop("Blocking", 0.12)
 			elif hit_invuln <= 0.0 and _hit_anim_timer <= 0.0:
-				var names = ["Idle", "Walking_A", "Running_A"]
+				var names = ["idle-a", "walk", "jog"]
 				play_loop(names[clampi(remote_anim_state, 0, 2)])
 		return
 

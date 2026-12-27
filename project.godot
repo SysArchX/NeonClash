@@ -4,7 +4,7 @@ config_version=5
 [application]
 
 config/name="Clash"
-config/version="2.2.0"
+config/version="2.3.0"
 config/description="Luta 1v1 local na mesma rede Wi-Fi, modo offline com IA e desbloqueio por XP."
 run/main_scene="res://loader.tscn"
 config/features=PackedStringArray("4.8", "GL Compatibility")
