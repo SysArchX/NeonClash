@@ -4,9 +4,11 @@ Jogo de luta 2D lateral (personagens 3D, câmera de lado) PvP 1v1 para dois joga
 
 A partir da 2.1.0 o jogo se passa em uma arena ao entardecer: céu com sol, nuvens e montanhas em camadas, pagodes, árvores, portal (torii), lanternas, estandartes e partículas (brasas, folhas e pássaros).
 
+A partir da 2.2.0 todos os personagens usam o mesmo estilo (KayKit, chibi low-poly) e vêm com animações reais de arma: 9 lutadores, habilidade individual com cooldown, guarda/bloqueio com quebra após 3 bloqueios, penalidade para spam, IA que aprende com o jogador, e o cenário muda a cada round entre 4 temas (ENTARDECER, INVERNO, OUTONO, NOITE). As faíscas e efeitos são partículas suaves, não mais quadrados.
+
 ## Como jogar
 
-1. Instale o APK da release (ex.: `NeonClash2.1.0.apk`) nos dois celulares Android.
+1. Instale o APK da release (ex.: `NeonClash2.2.0.apk`) nos dois celulares Android.
 2. Conecte os dois celulares na mesma rede Wi-Fi.
 3. Em um aparelho, toque em **CRIAR SALA**. O jogo mostra "SALA CRIADA" e fica aguardando.
 4. No outro aparelho, abra o jogo e toque em **ENTRAR NA SALA**.
@@ -45,15 +47,21 @@ O primeiro a vencer 3 rounds ganha a partida. Use **REVANCHE** no fim para jogar
 
 ## Personagens, armas e golpes
 
-Os golpes saem da arma: o braço é animado por um modificador de esqueleto (`weapon_swing.gd`) que faz o corte horizontal, o corte de cima para baixo, a mira e o super com a arma na mão. A arma ainda tem inércia (arrasto) e rastro de luz (trail). O dano é calculado no momento do contato, com o alcance da arma e a investida do golpe.
+Todos os 9 lutadores vêm do mesmo pacote (KayKit) e usam animações reais de arma: a arma fica na mão (handslot) e o golpe é a animação do pacote (1H/2H/Dualwield melee, arco/besta, magia). A arma tem rastro de luz (trail) medido pelo tamanho real da mesh. O dano é calculado no momento do contato, com o alcance da arma e a investida do golpe.
 
-| Personagem | Arma visual | Ataque (soco / chute) | Super |
+| Personagem | Arma visual | Habilidade (botão Q/H) | Super |
 | --- | --- | --- | --- |
-| SAMURAI | Katana | corte crescente / corte de cima | Corte Relâmpago |
-| ROBÔ | Manoplas de energia | jab com manopla / jab forte | Punho de Ferro |
-| ANDROIDE | Mangual de corrente | giro do mangual / golpe de cima | Pulso de Energia |
-| NINJA | Kunai dupla | corte lateral (duas mãos) / corte de cima | Vendaval |
-| SOLDADO | Blaster | coronhada / golpe de cima | Tiro de Canhão |
+| CAVALEIRO | Espada 1H + escudo | Investida (charge) | Corte Relâmpago |
+| BÁRBARO | Machado 2H | Pancada no chão (quake) | Punho de Ferro |
+| MAGO | Cajado 2H | Bola de fogo (blast) | Pulso de Energia |
+| LADINO | Adaga + besta | Teleporte (teleport) | Vendaval |
+| ASSASSINO | Adaga + besta | Rajada de flechas (pierce) | Tiro de Canhão |
+| ESQ. GUERREIRO | Espada 1H + escudo | Investida (charge) | Corte Relâmpago |
+| ESQ. MAGO | Cajado 2H | Bola de fogo (blast) | Pulso de Energia |
+| ESQ. LADINO | Adaga + besta | Teleporte (teleport) | Vendaval |
+| ESQ. BRUTO | Machado 2H | Pancada no chão (quake) | Punho de Ferro |
+
+Defesa: segure o botão de guarda (ou `B`) para levantar o escudo; até 3 bloqueios em 1,6 s; o 3º (ou um golpe forte/super) quebra a guarda e atordoa. Repetir o mesmo ataque leve em 1,4 s deixa o golpe mais lento e fraco (anti-spam). A IA aprende com o jogador (distância, golpes, guarda) e adapta bloqueio, esquiva e contra-ataque.
 
 No super o cenário escurece (modo sombra), o tempo fica lento, aparecem faixas de cinema, linhas de velocidade, o nome do golpe e uma sequência de cortes de luz.
 

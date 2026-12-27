@@ -3,29 +3,24 @@ extends Node3D
 const PORT := 47777
 const DISCOVERY_PORT := 47778
 const DISCOVERY_TAG := "NEONCLASH"
-const GROUND_Y := 1.56
+const GROUND_Y := 0.0
 const ARENA_RADIUS := 3.05
 const WIN_SCORE := 3
 const DEBUG_UNLOCK_ALL := true
-const CHAR_NAMES := ["SAMURAI", "ROBÔ", "ANDROIDE", "NINJA", "SOLDADO"]
-
-const CHARACTERS := [
-	{"name": "SAMURAI", "gender": "Homem", "weapon": "Katana", "super": "Corte Relâmpago", "damage": 26.0, "knock": 7.0, "range": 4.2, "color": Color(0.85, 0.78, 0.55), "xp_cost": 0, "icon": "res://assets/icons/sword.png"},
-	{"name": "ROBÔ", "gender": "Robô", "weapon": "Punhos", "super": "Punho de Ferro", "damage": 22.0, "knock": 9.0, "range": 3.6, "color": Color(0.62, 0.68, 0.78), "xp_cost": 200, "icon": "res://assets/icons/fist.png"},
-	{"name": "ANDROIDE", "gender": "Androide", "weapon": "Correntes", "super": "Pulso de Energia", "damage": 24.0, "knock": 6.0, "range": 4.6, "color": Color(0.30, 0.85, 0.95), "xp_cost": 400, "icon": "res://assets/icons/chain.png"},
-	{"name": "NINJA", "gender": "Mulher", "weapon": "Kunai", "super": "Vendaval", "damage": 20.0, "knock": 11.0, "range": 4.0, "color": Color(0.95, 0.40, 0.60), "xp_cost": 600, "icon": "res://assets/icons/sword.png"},
-	{"name": "SOLDADO", "gender": "Homem", "weapon": "Blaster", "super": "Tiro de Canhão", "damage": 28.0, "knock": 8.0, "range": 5.0, "color": Color(0.78, 0.62, 0.32), "xp_cost": 800, "icon": "res://assets/icons/blaster.png"},
-]
+const CHARACTERS := CharData.LIST
+const THEME_NAMES := CharData.THEME_NAMES
+const AI_MEM_PATH := "user://ai_memory.json"
 
 var COLORS := {
 	1: Color(0.08, 0.82, 1.0),
 	2: Color(1.0, 0.18, 0.60),
 }
 
+# base data per light attack; real reach comes from each character weapon
 const ATTACKS := {
-	"punch": {"lock": 0.30, "cooldown": 0.08, "range": 2.05, "dot": 0.28, "damage": 6.0, "knock": 2.6},
-	"kick": {"lock": 0.42, "cooldown": 0.14, "range": 2.45, "dot": 0.16, "damage": 10.0, "knock": 4.2},
-	"ranged": {"lock": 0.40, "cooldown": 0.30, "range": 9.5, "dot": 0.10, "damage": 8.0, "knock": 3.4},
+	"punch": {"lock": 0.36, "cooldown": 0.22, "dot": 0.20, "damage": 7.0, "knock": 2.8},
+	"kick": {"lock": 0.42, "cooldown": 0.30, "dot": 0.14, "damage": 11.0, "knock": 4.4},
+	"ranged": {"lock": 0.42, "cooldown": 0.65, "dot": 0.05, "damage": 9.0, "knock": 3.6},
 }
 
 const SFX_FILES := {
@@ -102,7 +97,27 @@ var _demo := false
 var _ai_timer := 0.0
 var _ai_strafe := 0.0
 var _xp := 0
-var _unlocked := [true, false, false, false, false]
+var _unlocked: Array = []
+var _spam := {}
+var _next_skill := {}
+var _guard_state := {}
+var _ai_mem := {}
+var _ai_react := 0.0
+var _ai_guard_timer := 0.0
+var _ai_plan := ""
+var _ai_plan_timer := 0.0
+var _ai_dodge_cd := 0.0
+var _ai_skill_cd := 0.0
+var _ai_block_until := 0.0
+var _ai_last_player_kind := ""
+var _ai_player_atk_time := -10.0
+var _ai_player_kind := ""
+var _ai_prev_player_attacking := false
+var _ai_react_action := ""
+var _guard_hits := {}
+var _ai_player_dist := 2.5
+var _theme_round := 0
+var _soft_tex_cache: GradientTexture2D
 var _selected_room := ""
 var _room_list: Array = []
 var _room_select_layer: Control
@@ -952,15 +967,17 @@ func _build_ui():
 	announce_label.visible = false
 	hud_layer.add_child(announce_label)
 
-	super_hint = _make_label("SUPER PRONTO! PRESSIONE L", 28, Color(1.0, 0.88, 0.25))
+	super_hint = _make_label("SUPER PRONTO! PRESSIONE L", 24, Color(1.0, 0.88, 0.25))
 	super_hint.anchor_left = 0.5
 	super_hint.anchor_right = 0.5
 	super_hint.anchor_top = 1.0
 	super_hint.anchor_bottom = 1.0
+	super_hint.anchor_top = 0.0
+	super_hint.anchor_bottom = 0.0
 	super_hint.offset_left = -340.0
 	super_hint.offset_right = 340.0
-	super_hint.offset_top = -122.0
-	super_hint.offset_bottom = -76.0
+	super_hint.offset_top = 112.0
+	super_hint.offset_bottom = 148.0
 	super_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	super_hint.add_theme_constant_override("outline_size", 10)
 	super_hint.add_theme_color_override("font_outline_color", Color(0.10, 0.02, 0.0, 0.9))
@@ -975,6 +992,7 @@ func _build_ui():
 	touch_controls.jump_requested.connect(_on_touch_jump)
 	touch_controls.dash_requested.connect(_on_touch_dash)
 	touch_controls.down_gesture.connect(_on_touch_down)
+	touch_controls.guard_changed.connect(_on_touch_guard)
 
 	# ---------------- GAME OVER
 	gameover_layer = Control.new()
@@ -1282,8 +1300,8 @@ func _build_showcase():
 		add_child(showcase_root)
 	_free_showcase()
 	var specs = [
-		{"peer": 1, "char": 0, "pos": Vector3(-2.65, GROUND_Y, 0), "yaw": PI / 2.0, "color": COLORS[1]},
-		{"peer": 2, "char": 2, "pos": Vector3(-0.35, GROUND_Y, 0), "yaw": -PI / 2.0, "color": COLORS[2]},
+		{"peer": 1, "char": 0, "pos": Vector3(-4.7, GROUND_Y, 0), "yaw": PI / 2.0, "color": COLORS[1]},
+		{"peer": 2, "char": 2, "pos": Vector3(-3.1, GROUND_Y, 0), "yaw": -PI / 2.0, "color": COLORS[2]},
 	]
 	for s in specs:
 		var f := Fighter.new()
@@ -1317,6 +1335,8 @@ func _free_players():
 
 func _show_menu():
 	_end_super_cinematic(null)
+	if sunset != null:
+		sunset.apply_theme(0)
 	_paused = false
 	get_tree().paused = false
 	if pause_layer != null:
@@ -1406,6 +1426,15 @@ func _on_touch_action(action: String):
 			p.try_super()
 		"ranged":
 			p.try_attack("ranged")
+		"skill":
+			p.try_skill()
+
+func _on_touch_guard(on: bool):
+	var p = _players.get(_local_peer)
+	if p != null:
+		p.try_guard(on)
+		if on:
+			_haptic(10)
 
 func _on_touch_jump():
 	var p = _players.get(_local_peer)
@@ -1674,6 +1703,9 @@ func _leave_network():
 
 # ---------------------------------------------------------------- XP / UNLOCK
 func _load_xp():
+	_unlocked.clear()
+	for i in CHARACTERS.size():
+		_unlocked.append(false)
 	var f = FileAccess.open("user://xp.save", FileAccess.READ)
 	if f:
 		var txt = f.get_as_text()
@@ -1688,6 +1720,37 @@ func _load_xp():
 	if DEBUG_UNLOCK_ALL:
 		for i in _unlocked.size():
 			_unlocked[i] = true
+	_load_ai_memory()
+
+func _load_ai_memory():
+	_ai_mem = {"punch": 0.0, "kick": 0.0, "ranged": 0.0, "super": 0.0, "skill": 0.0, "guard": 0.0, "attacks": 0.0, "close": 0.0, "samples": 0.0, "rounds": 0.0, "skill_hit": 0.0}
+	var f = FileAccess.open(AI_MEM_PATH, FileAccess.READ)
+	if f:
+		var data = JSON.parse_string(f.get_as_text())
+		f.close()
+		if data is Dictionary:
+			for k in _ai_mem.keys():
+				_ai_mem[k] = float(data.get(k, _ai_mem[k]))
+
+func _save_ai_memory():
+	if not _offline:
+		return
+	var f = FileAccess.open(AI_MEM_PATH, FileAccess.WRITE)
+	if f:
+		f.store_string(JSON.stringify(_ai_mem))
+		f.close()
+
+# records what the player does so the IA can adapt (and learn between matches)
+func _ai_observe(kind: String, dist: float):
+	_ai_mem[kind] = float(_ai_mem.get(kind, 0.0)) + 1.0
+	if kind != "guard":
+		_ai_mem["attacks"] = float(_ai_mem.get("attacks", 0.0)) + 1.0
+	if dist <= 2.9:
+		_ai_mem["close"] = float(_ai_mem.get("close", 0.0)) + 1.0
+	_ai_mem["samples"] = float(_ai_mem.get("samples", 0.0)) + 1.0
+	_ai_player_kind = kind
+	_ai_player_dist = dist
+	_ai_player_atk_time = Time.get_ticks_msec() / 1000.0
 
 func _save_xp():
 	var f = FileAccess.open("user://xp.save", FileAccess.WRITE)
@@ -1701,6 +1764,8 @@ func _save_xp():
 func _add_xp(amount: int):
 	_xp += amount
 	for i in CHARACTERS.size():
+		if i >= _unlocked.size():
+			_unlocked.append(false)
 		if not _unlocked[i]:
 			if _xp >= int(CHARACTERS[i].xp_cost):
 				_unlocked[i] = true
@@ -1726,6 +1791,11 @@ func _process(delta):
 		_load_t += delta
 		var nd = int(_load_t * 3.0) % 4
 		_loading_dots.text = "CARREGANDO" + ".".repeat(nd)
+	if touch_controls != null and _state == "game":
+		var lp_hud = _players.get(_local_peer)
+		if lp_hud != null:
+			var sk_cd := float(CharData.get_char(lp_hud.char_idx).skill.cd)
+			touch_controls.set_skill_cd(lp_hud.skill_cd / maxf(0.01, sk_cd))
 	if _speed_mat != null:
 		_speed_target = move_toward(_speed_target, 0.0, delta * 1.6)
 		_speed_mat.set_shader_parameter("strength", _speed_target)
@@ -1828,9 +1898,9 @@ func _update_camera(delta):
 	if _cam_mode != "game" or _state != "game" or _players.is_empty():
 		_menu_t += delta
 		var sway = sin(_menu_t * 0.22) * 0.45
-		var target = Vector3(-1.25 + sway, 2.30 + sin(_menu_t * 0.37) * 0.08, 7.15)
+		var target = Vector3(-1.6 + sway, 2.0 + sin(_menu_t * 0.37) * 0.06, 8.6)
 		camera.position = camera.position.lerp(target, 1.0 - exp(-2.0 * delta))
-		camera.look_at(Vector3(-1.25, 2.05, 0), Vector3.UP)
+		camera.look_at(Vector3(-1.6, 1.05, 0), Vector3.UP)
 		camera.fov = lerp(camera.fov, 40.0, 1.0 - exp(-3.0 * delta))
 		camera.h_offset = 0.0
 		camera.v_offset = 0.0
@@ -1843,16 +1913,16 @@ func _update_camera(delta):
 		return
 	var mid = (p1.global_position + p2.global_position) * 0.5
 	var sep = absf(p1.global_position.x - p2.global_position.x)
-	var cam_dist = clampf(4.55 + sep * 0.30, 4.95, 6.05) + _cam_zoom * 0.30
+	var cam_dist = clampf(4.85 + sep * 0.28, 5.15, 6.15) + _cam_zoom * 0.30
 	var fx = mid.x
 	if p1.attacking and not p2.attacking:
 		fx = lerp(mid.x, p1.global_position.x, 0.20)
 	elif p2.attacking and not p1.attacking:
 		fx = lerp(mid.x, p2.global_position.x, 0.20)
 	_cam_focus_x = lerp(_cam_focus_x, fx, 1.0 - exp(-4.5 * delta))
-	var target_pos = Vector3(_cam_focus_x, 2.16, cam_dist)
+	var target_pos = Vector3(_cam_focus_x, 1.74, cam_dist)
 	camera.position = camera.position.lerp(target_pos, 1.0 - exp(-5.5 * delta))
-	camera.look_at(Vector3(_cam_focus_x, 1.98, 0), Vector3.UP)
+	camera.look_at(Vector3(_cam_focus_x, 0.80, 0), Vector3.UP)
 	camera.fov = lerp(camera.fov, 40.0 + _cam_zoom * 0.55, 1.0 - exp(-5.5 * delta))
 	if _cam_shake > 0.01:
 		camera.h_offset = randf_range(-1.0, 1.0) * _cam_shake * 0.10
@@ -1937,48 +2007,161 @@ func _update_ai(delta: float):
 	var me = _players.get(1)
 	if ai == null or me == null or ai.dead or me.dead:
 		return
+	_ai_dodge_cd = maxf(0.0, _ai_dodge_cd - delta)
+	_ai_skill_cd = maxf(0.0, _ai_skill_cd - delta)
 	_ai_timer -= delta
+	_ai_plan_timer -= delta
+	_ai_guard_timer -= delta
+	_ai_react -= delta
 	var to = me.global_position - ai.global_position
 	to.y = 0.0
 	to.z = 0.0
 	var dist = absf(to.x)
 	var dir = signf(to.x) if dist > 0.05 else 0.0
-	# face opponent
 	if dist > 0.05:
-		ai.rotation.y = lerp_angle(ai.rotation.y, atan2(to.x, 0.0), 1.0 - exp(-9.0 * delta))
-	# movement: keep a fighting distance, sometimes close in or step back
+		ai.rotation.y = lerp_angle(ai.rotation.y, atan2(to.x, 0.0), 1.0 - exp(-11.0 * delta))
+
+	# ---------------- learned profile from the player's habits ----------------
+	var attacks = maxf(1.0, float(_ai_mem.get("attacks", 0.0)))
+	var close_ratio = clampf(float(_ai_mem.get("close", 0.0)) / attacks, 0.0, 1.0)
+	var ranged_ratio = clampf(float(_ai_mem.get("ranged", 0.0)) / attacks, 0.0, 1.0)
+	var guard_ratio = clampf(float(_ai_mem.get("guard", 0.0)) / maxf(1.0, attacks + float(_ai_mem.get("guard", 0.0))), 0.0, 1.0)
+	var learn = clampf(float(_ai_mem.get("samples", 0.0)) / 140.0, 0.0, 1.0)
+	var ai_def: Dictionary = CharData.get_char(ai.char_idx)
+	var ai_skill: Dictionary = ai_def.skill
+	var ai_reach_punch = _weapon_reach(ai.char_idx, "punch")
+	var ai_reach_kick = _weapon_reach(ai.char_idx, "kick")
+
+	# ---------------- guard handling ----------------
+	if ai.guarding:
+		ai.target_pos = Vector3(ai.global_position.x, GROUND_Y, 0.0)
+		if _ai_guard_timer <= 0.0:
+			ai.try_guard_remote(false)
+		return
+
+	# ---------------- react to the player's attack startup ----------------
+	var start_edge = me.attacking and not _ai_prev_player_attacking
+	_ai_prev_player_attacking = me.attacking
+	if start_edge and _ai_react <= 0.0 and dist <= 3.6 and not ai.attacking and ai.dash_timer <= 0.06:
+		var block_chance = 0.16 + 0.34 * close_ratio * learn + 0.10 * learn
+		var dodge_chance = 0.10 + 0.32 * close_ratio * learn
+		var r = randf()
+		_ai_react = randf_range(0.16, 0.26) - 0.06 * learn
+		if r < block_chance and randf() < 0.75:
+			_ai_react_action = "guard"
+		elif r < block_chance + dodge_chance and _ai_dodge_cd <= 0.0:
+			_ai_react_action = "dodge"
+		elif r < block_chance + dodge_chance + 0.18 + 0.22 * learn and dist <= ai_reach_kick * 0.95:
+			_ai_react_action = "counter"
+		else:
+			_ai_react_action = ""
+	if _ai_react <= 0.0 and _ai_react_action != "":
+		var act = _ai_react_action
+		_ai_react_action = ""
+		if dist <= 4.2:
+			match act:
+				"guard":
+					if not ai.attacking and not ai.frozen():
+						ai.try_guard_remote(true)
+						_ai_guard_timer = randf_range(0.34, 0.58)
+				"dodge":
+					if not ai.attacking and _ai_dodge_cd <= 0.0:
+						_ai_dodge_cd = randf_range(0.75, 1.25)
+						ai.try_dash_dir(-dir if absf(dir) > 0.05 else 1.0)
+				"counter":
+					if not ai.attacking and dist <= ai_reach_kick and ai.attack_timer <= 0.05:
+						ai.try_attack_remote("kick" if not me.guarding else "punch")
+						_ai_timer = randf_range(0.55, 0.85)
+	if ai.attacking or ai.dash_timer > 0.05 or ai.frozen():
+		return
+
+	# ---------------- hurt / frozen player = punish window ----------------
+	var punish = me.freeze_timer > 0.0 or me.guard_stun > 0.0 or (me.attacking and me.attack_timer > 0.18 and dist <= ai_reach_kick + 0.35)
+
+	# ---------------- distance management ----------------
 	var desired_x = ai.global_position.x
-	if not ai.attacking and ai.dash_timer <= 0.05:
-		if dist > 2.6:
-			desired_x = ai.global_position.x + dir * 4.2 * delta
-		elif dist < 1.25:
-			desired_x = ai.global_position.x - dir * 3.0 * delta
-		elif randf() < 0.02:
+	var move_speed = 4.2 + 0.3 * learn
+	if _ai_plan_timer > 0.0 and _ai_plan == "retreat":
+		desired_x = ai.global_position.x - dir * 3.4 * delta
+	elif _ai_plan_timer > 0.0 and _ai_plan == "advance":
+		desired_x = ai.global_position.x + dir * (move_speed + 0.7) * delta
+	else:
+		var want_dist = 2.35
+		if me.guarding:
+			want_dist = 2.15
+		if ranged_ratio > 0.30 + 0.1 * learn and dist > want_dist:
+			move_speed += 0.8
+		if dist > want_dist + 0.35:
+			desired_x = ai.global_position.x + dir * move_speed * delta
+		elif dist < 1.20:
+			desired_x = ai.global_position.x - dir * 3.1 * delta
+		elif randf() < 0.015:
 			_ai_strafe = -_ai_strafe if _ai_strafe != 0.0 else dir
-		if _ai_strafe != 0.0 and dist < 2.6 and dist > 1.25:
+		if _ai_strafe != 0.0 and dist < 2.8 and dist > 1.25:
 			desired_x = ai.global_position.x + _ai_strafe * 2.0 * delta
+		# dash in when the player keeps running away / plays ranged
+		if dist > 4.6 and _ai_dodge_cd <= 0.0 and randf() < 0.02 + 0.03 * ranged_ratio:
+			_ai_dodge_cd = randf_range(1.4, 2.2)
+			ai.try_dash_dir(dir)
+			return
 	desired_x = clampf(desired_x, -4.4, 4.4)
 	ai.target_pos = Vector3(desired_x, GROUND_Y, 0.0)
-	# attack logic: good pressure, but with real cooldown (no spam)
-	if _ai_timer <= 0.0 and not ai.attacking and ai.dash_timer <= 0.05:
-		if dist <= 2.4:
-			var r = randf()
-			if r < 0.55:
-				ai.try_attack_remote("kick" if randf() < 0.45 else "punch")
-				_ai_timer = randf_range(0.75, 1.25)
-			elif ai.energy >= 100.0 and r < 0.75:
-				ai.try_super_remote()
-				_ai_timer = randf_range(1.4, 2.0)
-			else:
-				_ai_timer = randf_range(0.35, 0.65)
-		elif dist > 4.2 and dist <= 8.5 and randf() < 0.035:
-			ai.try_attack_remote("ranged")
-			_ai_timer = randf_range(1.0, 1.6)
-		elif ai.energy >= 100.0 and dist <= 3.2 and randf() < 0.02:
+
+	# ---------------- abilities & attacks ----------------
+	if _ai_timer <= 0.0:
+		# super when it is ready and the target is in range
+		if ai.energy >= 100.0 and dist <= float(_weapon_reach(ai.char_idx, "kick")) + 0.9:
 			ai.try_super_remote()
-			_ai_timer = randf_range(1.4, 2.0)
+			_ai_timer = randf_range(1.1, 1.6)
+			return
+		# character skill (cooldown based)
+		var st: String = ai_skill.type
+		var srange: float = float(ai_skill.range)
+		var skill_ok = ai.skill_cd <= 0.0 and _ai_skill_cd <= 0.0
+		match st:
+			"charge", "quake", "roar":
+				skill_ok = skill_ok and dist <= srange * 0.9
+			"teleport":
+				skill_ok = skill_ok and dist >= 2.4 and dist <= srange
+			_:
+				skill_ok = skill_ok and dist >= 2.2 and dist <= srange
+		if skill_ok and randf() < (0.30 + 0.20 * learn + (0.35 if punish or me.guarding else 0.0)):
+			ai.try_skill_remote()
+			_ai_skill_cd = 1.0
+			_ai_timer = randf_range(0.55, 0.95)
+			return
+		if punish and dist <= ai_reach_kick + 0.25:
+			ai.try_attack_remote("kick" if randf() < 0.55 else "punch")
+			_ai_timer = randf_range(0.50, 0.85)
+			return
+		if dist <= ai_reach_kick * 0.92:
+			if ai.attack_timer > 0.08:
+				_ai_timer = 0.05
+				return
+			var r = randf()
+			# vs a turtling player: kicks and guard breaking moves are better
+			var kick_bias = 0.42 + 0.25 * guard_ratio
+			if r < 0.58:
+				ai.try_attack_remote("kick" if randf() < kick_bias else "punch")
+				_ai_timer = randf_range(0.55, 0.95) - 0.12 * learn
+				# learned spacing: spammy players get baited after the swing
+				if close_ratio > 0.55 and learn > 0.15 and randf() < 0.45:
+					_ai_plan = "retreat"
+					_ai_plan_timer = 0.34
+				elif ranged_ratio > 0.35 and randf() < 0.4:
+					_ai_plan = "advance"
+					_ai_plan_timer = 0.35
+			elif r < 0.66:
+				_ai_plan = "retreat"
+				_ai_plan_timer = 0.30
+				_ai_timer = 0.25
+			else:
+				_ai_timer = randf_range(0.22, 0.40)
+		elif dist > 3.4 and dist <= 9.0 and randf() < 0.05 + 0.05 * learn:
+			ai.try_attack_remote("ranged")
+			_ai_timer = randf_range(0.85, 1.35)
 		else:
-			_ai_timer = 0.15
+			_ai_timer = 0.12
 
 @rpc("authority", "call_local", "reliable")
 func begin_match(host_char: int, client_char: int, client_peer_id: int):
@@ -2012,9 +2195,25 @@ func _begin_round(n: int):
 	_combo.clear()
 	_combo_time.clear()
 	_next_attack.clear()
+	_next_skill.clear()
+	_spam.clear()
 	_ai_timer = 0.0
 	_ai_strafe = 0.0
+	_ai_react = 0.0
+	_ai_guard_timer = 0.0
+	_ai_plan = ""
+	_ai_plan_timer = 0.0
+	_ai_dodge_cd = 0.0
+	_ai_skill_cd = 0.0
+	_ai_block_until = 0.0
+	_ai_prev_player_attacking = false
+	_ai_react_action = ""
+	_guard_hits.clear()
 	_hide_gameover()
+	# a different backdrop every round (same for both players: based on round number)
+	_theme_round = posmod(n - 1, THEME_NAMES.size())
+	if sunset != null:
+		sunset.apply_theme(_theme_round)
 	for id in _players.keys():
 		var p = _players[id]
 		p.reset(_spawn_pos(id), _spawn_yaw(id))
@@ -2022,8 +2221,8 @@ func _begin_round(n: int):
 	_touch_controls_active(false)
 	combo_label.visible = false
 	_update_hud()
-	print("[ROUND] ", n, " local=", _local_peer)
-	_announce("ROUND %d" % n, Color(1.0, 1.0, 1.0), 0.9)
+	print("[ROUND] ", n, " theme=", THEME_NAMES[_theme_round], " local=", _local_peer)
+	_announce("ROUND %d  •  %s" % [n, THEME_NAMES[_theme_round]], Color(1.0, 0.92, 0.70), 0.9)
 	_play_sfx("countdown", -6.0)
 	await get_tree().create_timer(1.0).timeout
 	if token != _round_token or _state != "game":
@@ -2041,6 +2240,10 @@ func _begin_round(n: int):
 func _touch_controls_active(v: bool):
 	if touch_controls:
 		touch_controls.set_active(v)
+	if not v:
+		var p = _players.get(_local_peer)
+		if p != null and p.guarding:
+			p.try_guard(false)
 
 func _update_hud():
 	var me = _players.get(_local_peer)
@@ -2049,9 +2252,10 @@ func _update_hud():
 	if me:
 		var c = _player_color(_local_peer)
 		local_bar.fill_color = c
-		local_bar.set_values(me.hp, 200.0)
+		local_bar.set_values(me.hp, me.max_hp)
 		local_energy.set_values(me.energy, 100.0)
-		local_name.text = "VOCÊ  •  " + CHARACTERS[_char_map.get(_local_peer, 0) % CHARACTERS.size()].name
+		var me_def = CharData.get_char(_char_map.get(_local_peer, 0))
+		local_name.text = "VOCÊ  •  " + str(me_def.name)
 		local_name.add_theme_color_override("font_color", c)
 		local_score.text = "%d / %d" % [_scores.get(_local_peer, 0), WIN_SCORE]
 		var ready = me.energy >= 100.0 and _round_active and not me.dead
@@ -2061,9 +2265,9 @@ func _update_hud():
 	if opp:
 		var oc = _player_color(other_id)
 		opp_bar.fill_color = oc
-		opp_bar.set_values(opp.hp, 200.0)
+		opp_bar.set_values(opp.hp, opp.max_hp)
 		opp_energy.set_values(opp.energy, 100.0)
-		opp_name.text = "RIVAL  •  " + CHARACTERS[_char_map.get(other_id, 0) % CHARACTERS.size()].name
+		opp_name.text = "RIVAL  •  " + str(CharData.get_char(_char_map.get(other_id, 0)).name)
 		opp_name.add_theme_color_override("font_color", oc)
 		opp_score.text = "%d / %d" % [_scores.get(other_id, 0), WIN_SCORE]
 
@@ -2096,8 +2300,22 @@ func _show_combo(combo: int):
 	_combo_display_timer = 2.4
 
 # ---------------------------------------------------------------- COMBAT
+const SKILL_KINDS := ["charge", "roar", "freeze", "teleport", "pierce", "blast", "quake"]
+
+func _dist_to_opp(p: Fighter) -> float:
+	var o = opponent(p)
+	if o == null:
+		return 0.0
+	var to = o.global_position - p.global_position
+	to.y = 0.0
+	to.z = 0.0
+	return absf(to.x)
+
 func local_attack(peer_id: int, kind: String, yaw: float):
 	if _offline:
+		var p = _players.get(peer_id)
+		if p != null:
+			_ai_observe(kind, _dist_to_opp(p))
 		_host_handle_attack(peer_id, kind, yaw)
 		return
 	if not _online:
@@ -2109,6 +2327,9 @@ func local_attack(peer_id: int, kind: String, yaw: float):
 
 func local_super(peer_id: int, yaw: float):
 	if _offline:
+		var p = _players.get(peer_id)
+		if p != null:
+			_ai_observe("super", _dist_to_opp(p))
 		_host_handle_super(peer_id, yaw)
 		return
 	if not _online:
@@ -2117,6 +2338,35 @@ func local_super(peer_id: int, yaw: float):
 		_host_handle_super(peer_id, yaw)
 	else:
 		rpc_id(1, "request_super", yaw)
+
+func local_skill(peer_id: int, yaw: float):
+	if _offline:
+		var p = _players.get(peer_id)
+		if p != null:
+			_ai_observe("skill", _dist_to_opp(p))
+		_host_handle_skill(peer_id, yaw)
+		return
+	if not _online:
+		return
+	if multiplayer.is_server():
+		_host_handle_skill(peer_id, yaw)
+	else:
+		rpc_id(1, "request_skill", yaw)
+
+func local_guard(peer_id: int, on: bool):
+	if _offline:
+		if on:
+			var p = _players.get(peer_id)
+			if p != null:
+				_ai_observe("guard", _dist_to_opp(p))
+		rpc("set_guard", peer_id, on)
+		return
+	if not _online:
+		return
+	if multiplayer.is_server():
+		rpc("set_guard", peer_id, on)
+	else:
+		rpc_id(1, "request_guard", on)
 
 @rpc("any_peer", "call_remote", "reliable")
 func request_attack(kind: String, yaw: float):
@@ -2130,6 +2380,38 @@ func request_super(yaw: float):
 		return
 	_host_handle_super(multiplayer.get_remote_sender_id(), yaw)
 
+@rpc("any_peer", "call_remote", "reliable")
+func request_skill(yaw: float):
+	if not multiplayer.is_server():
+		return
+	_host_handle_skill(multiplayer.get_remote_sender_id(), yaw)
+
+@rpc("any_peer", "call_remote", "reliable")
+func request_guard(on: bool):
+	if not multiplayer.is_server():
+		return
+	rpc("set_guard", multiplayer.get_remote_sender_id(), on)
+
+@rpc("authority", "call_local", "reliable")
+func set_guard(peer_id: int, on: bool):
+	_guard_state[peer_id] = on
+	var p = _players.get(peer_id)
+	if p == null or p.dead:
+		return
+	if on:
+		p.guarding = true
+		p.attacking = false
+		p.attack_timer = 0.0
+		p.lunge_vel = Vector3.ZERO
+		if p.anim and p.anim.has_animation("Blocking"):
+			p._current_anim = "Blocking"
+			p.anim.play("Blocking", 0.08, 1.4)
+	else:
+		p.guarding = false
+		if p._current_anim == "Blocking":
+			p._current_anim = ""
+			p.play_loop("Idle")
+
 func _host_handle_attack(peer_id: int, kind: String, yaw: float):
 	if not _round_active or _match_over or _state != "game":
 		return
@@ -2141,22 +2423,36 @@ func _host_handle_attack(peer_id: int, kind: String, yaw: float):
 	var victim = _players.get(victim_id)
 	if attacker == null or victim == null or attacker.dead or victim.dead:
 		return
+	if attacker.freeze_timer > 0.0 or attacker.guard_stun > 0.0:
+		return
 	var now = Time.get_ticks_msec() / 1000.0
 	if now < _next_attack.get(peer_id, 0.0):
 		return
-	_next_attack[peer_id] = now + info.cooldown
+	# anti-spam: repeating the same light attack gets slower and weaker
+	var st: Dictionary = _spam.get(peer_id, {"kind": "", "time": -10.0, "n": 0})
+	if str(st.kind) == kind and now - float(st.time) < 1.4:
+		st.n = int(st.n) + 1
+	else:
+		st.n = 0
+	st.kind = kind
+	st.time = now
+	_spam[peer_id] = st
+	var spam_n = int(st.n)
+	var extra_cd = minf(0.075 * float(spam_n), 0.40)
+	var dmg_mult = clampf(1.0 - 0.12 * float(spam_n), 0.55, 1.0)
+	_next_attack[peer_id] = now + float(info.cooldown) + extra_cd
 	attacker.rotation.y = yaw
 	if kind == "ranged":
 		rpc("play_ranged", peer_id, victim_id, yaw)
 		var to0 = victim.global_position - attacker.global_position
 		to0.y = 0.0
 		to0.z = 0.0
-		if to0.length() <= info.range:
-			_host_apply_hit(peer_id, victim_id, info.damage, info.knock, kind, yaw)
+		if to0.length() <= _weapon_reach(attacker.char_idx, "ranged"):
+			_host_apply_hit(peer_id, victim_id, float(info.damage), float(info.knock), kind, yaw, dmg_mult)
 		return
 	rpc("play_action", peer_id, kind, yaw)
 	# the hit lands on the contact frame of the weapon swing, after the lunge
-	var contact_delay = 0.10 if kind == "punch" else 0.15
+	var contact_delay = 0.12 if kind == "punch" else 0.16
 	await get_tree().create_timer(contact_delay).timeout
 	if not _round_active or _match_over or _state != "game":
 		return
@@ -2170,7 +2466,7 @@ func _host_handle_attack(peer_id: int, kind: String, yaw: float):
 	var dot = (to.x * fwd.x) / maxf(dist, 0.001) if dist > 0.001 else 1.0
 	var reach = _weapon_reach(attacker.char_idx, kind)
 	if dist <= reach and dot >= -0.20:
-		_host_apply_hit(peer_id, victim_id, info.damage, info.knock, kind, yaw)
+		_host_apply_hit(peer_id, victim_id, float(info.damage), float(info.knock), kind, yaw, dmg_mult)
 	else:
 		_play_sfx("whoosh", -16.0, 0.9)
 
@@ -2182,95 +2478,269 @@ func _host_handle_super(peer_id: int, yaw: float):
 	var victim = _players.get(victim_id)
 	if attacker == null or victim == null or attacker.dead or victim.dead:
 		return
+	if attacker.freeze_timer > 0.0:
+		return
 	if attacker.energy < 100.0:
 		return
 	var now = Time.get_ticks_msec() / 1000.0
 	if now < _next_attack.get(peer_id, 0.0):
 		return
-	var char_info = CHARACTERS[attacker.char_idx % CHARACTERS.size()]
-	_next_attack[peer_id] = now + 0.40
+	var char_info = CharData.get_char(attacker.char_idx)
+	_next_attack[peer_id] = now + 0.55
 	attacker.rotation.y = yaw
 	attacker.energy = 0.0
 	rpc("play_super", peer_id, yaw)
 	var to = victim.global_position - attacker.global_position
 	var dist = Vector2(to.x, to.z).length()
-	if dist <= float(char_info.range):
-		_host_apply_hit(peer_id, victim_id, float(char_info.damage), float(char_info.knock), "super", yaw)
+	if dist <= float(char_info.range) * 1.12 + 0.4:
+		_host_apply_hit(peer_id, victim_id, float(char_info.damage), float(char_info.knock), "super", yaw, 1.0, true)
 
-func _host_apply_hit(attacker_id: int, victim_id: int, base_dmg: float, knock: float, kind: String, yaw: float):
+func _host_handle_skill(peer_id: int, yaw: float):
+	if not _round_active or _match_over or _state != "game":
+		return
+	var attacker = _players.get(peer_id)
+	var victim_id = _other(peer_id)
+	var victim = _players.get(victim_id)
+	if attacker == null or victim == null or attacker.dead or victim.dead:
+		return
+	if attacker.freeze_timer > 0.0:
+		return
+	var sk: Dictionary = CharData.get_char(attacker.char_idx).skill
+	var now = Time.get_ticks_msec() / 1000.0
+	if now < _next_skill.get(peer_id, 0.0):
+		return
+	_next_skill[peer_id] = now + float(sk.cd) * 0.92
+	attacker.skill_cd = float(sk.cd)
+	attacker.rotation.y = yaw
+	var to = victim.global_position - attacker.global_position
+	to.y = 0.0
+	to.z = 0.0
+	var dist = absf(to.x)
+	var dir_x = signf(to.x) if dist > 0.01 else signf(sin(yaw))
+	var fwd = Vector3(signf(sin(yaw)), 0.0, 0.0)
+	var ahead = (to.x * fwd.x) >= -0.25
+	var kind: String = str(sk.type)
+	var srange: float = float(sk.range)
+	var hit := false
+	var force_break := false
+	match kind:
+		"charge":
+			rpc("play_skill", peer_id, yaw, attacker.global_position)
+			# lunge forward until close to the opponent (or max distance)
+			var step = clampf(dist - 1.5, 0.0, 3.6)
+			var nx = clampf(attacker.global_position.x + fwd.x * step, -4.55, 4.55)
+			attacker.global_position.x = nx
+			attacker.lunge_vel = Vector3.ZERO
+			rpc("net_snap", peer_id, attacker.global_position, yaw)
+			await get_tree().create_timer(0.14).timeout
+			if not _round_active or _match_over:
+				return
+			if not is_instance_valid(attacker) or not is_instance_valid(victim) or attacker.dead or victim.dead:
+				return
+			var dx = victim.global_position.x - attacker.global_position.x
+			if absf(dx) <= srange and dx * fwd.x >= -0.25:
+				hit = true
+		"teleport":
+			if dist <= srange and dist > 0.05:
+				# appear behind the opponent and stab
+				var behind_x = clampf(victim.global_position.x + dir_x * 1.25, -4.35, 4.35)
+				var old_pos = attacker.global_position
+				var new_yaw = atan2(victim.global_position.x - behind_x, 0.0)
+				rpc("play_skill", peer_id, new_yaw, old_pos)
+				attacker.global_position.x = behind_x
+				attacker.rotation.y = new_yaw
+				attacker.lunge_vel = Vector3.ZERO
+				rpc("net_snap", peer_id, attacker.global_position, new_yaw)
+				hit = true
+			else:
+				rpc("play_skill", peer_id, yaw, attacker.global_position)
+		"quake", "roar":
+			rpc("play_skill", peer_id, yaw, attacker.global_position)
+			if dist <= srange:
+				hit = true
+				force_break = true
+		"freeze", "pierce", "blast":
+			rpc("play_skill", peer_id, yaw, attacker.global_position)
+			if dist <= srange and ahead:
+				hit = true
+				force_break = kind == "blast"
+		_:
+			rpc("play_skill", peer_id, yaw, attacker.global_position)
+			if dist <= srange and ahead:
+				hit = true
+	if hit:
+		var cur_yaw = attacker.rotation.y
+		_host_apply_hit(peer_id, victim_id, float(sk.damage), float(sk.knock), kind, cur_yaw, 1.0, force_break)
+	else:
+		_play_sfx("whoosh", -14.0, 0.8)
+
+func _host_apply_hit(attacker_id: int, victim_id: int, base_dmg: float, knock: float, kind: String, yaw: float, dmg_mult := 1.0, force_break := false):
 	var attacker = _players.get(attacker_id)
 	var victim = _players.get(victim_id)
 	if attacker == null or victim == null or victim.dead:
 		return
 	var now = Time.get_ticks_msec() / 1000.0
-	if now - _combo_time.get(attacker_id, -99.0) < 2.5:
-		_combo[attacker_id] = int(_combo.get(attacker_id, 0)) + 1
+	var is_super = kind == "super"
+	var blocked = victim.guarding and not victim.frozen() and not victim.dead
+	var guard_break = false
+	if blocked:
+		if force_break or is_super:
+			guard_break = true
+		else:
+			var gh: Array = _guard_hits.get(victim_id, [0, -10.0])
+			if now - float(gh[1]) > 1.6:
+				gh[0] = 0
+			gh[0] = int(gh[0]) + 1
+			gh[1] = now
+			_guard_hits[victim_id] = gh
+			if int(gh[0]) >= 3:
+				guard_break = true
+				gh[0] = 0
+	if not blocked or guard_break:
+		if now - _combo_time.get(attacker_id, -99.0) < 2.5:
+			_combo[attacker_id] = int(_combo.get(attacker_id, 0)) + 1
+		else:
+			_combo[attacker_id] = 1
+		_combo_time[attacker_id] = now
 	else:
-		_combo[attacker_id] = 1
-	_combo_time[attacker_id] = now
-	var combo = int(_combo[attacker_id])
-	var dmg = base_dmg * (1.0 + 0.05 * float(mini(combo - 1, 3)))
+		_combo[attacker_id] = 0
+	var combo = int(_combo.get(attacker_id, 0))
+	var dmg = base_dmg * dmg_mult
+	if blocked and not guard_break:
+		dmg *= 0.15
+		knock *= 0.30
+	elif combo > 1:
+		dmg *= 1.0 + 0.04 * float(mini(combo - 1, 3))
 	var dir = victim.global_position - attacker.global_position
 	dir.y = 0.0
 	if dir.length() < 0.01:
 		dir = Vector3(sin(yaw), 0.0, cos(yaw))
 	dir = dir.normalized()
-	var is_super = kind == "super"
-	rpc("apply_hit", attacker_id, victim_id, dmg, dir, knock, kind, combo, is_super, yaw)
-	print("[HIT] atk=", attacker_id, " vic=", victim_id, " kind=", kind, " dmg=", snappedf(dmg, 0.1), " combo=", combo, " victim_hp=", victim.hp)
-	if victim.hp <= 0.0:
+	rpc("apply_hit", attacker_id, victim_id, dmg, dir, knock, kind, combo, is_super, yaw, blocked and not guard_break, guard_break)
+	print("[HIT] atk=", attacker_id, " vic=", victim_id, " kind=", kind, " dmg=", snappedf(dmg, 0.1), " combo=", combo, " mult=", snappedf(dmg_mult, 0.01), " blocked=", blocked, " break=", guard_break, " victim_hp=", victim.hp)
+	if (not blocked or guard_break) and victim.hp <= 0.0:
 		_host_round_over(attacker_id)
 
 @rpc("authority", "call_local", "reliable")
-func apply_hit(attacker_id: int, victim_id: int, dmg: float, dir: Vector3, knock: float, kind: String, combo: int, is_super: bool, _yaw: float):
+func apply_hit(attacker_id: int, victim_id: int, dmg: float, dir: Vector3, knock: float, kind: String, combo: int, is_super: bool, yaw: float, blocked: bool, guard_break: bool):
 	var attacker = _players.get(attacker_id)
 	var victim = _players.get(victim_id)
 	if attacker == null or victim == null or victim.dead:
 		return
+	var is_skill = kind in SKILL_KINDS
+	var wkind := "steel"
+	if attacker != null:
+		wkind = str(CharData.get_char(attacker.char_idx).weapon_kind)
+	if blocked:
+		attacker.energy = minf(100.0, attacker.energy + 6.0)
+		victim.energy = minf(100.0, victim.energy + 12.0)
+		victim.on_block(dmg, dir, knock)
+		var bp = victim.global_position + Vector3(-dir.x * 0.35, 0.95, 0.25)
+		_spawn_burst(bp, Color(0.60, 0.84, 1.0), 12, 4.2, 0.085)
+		_spawn_guard_ring(bp)
+		_spawn_shockwave(victim.global_position + Vector3(0, 0.10, 0), Color(0.55, 0.80, 1.0), 1.2, 0.18)
+		_flash_light(bp, Color(0.55, 0.80, 1.0), 1.8, 0.12)
+		_play_sfx("click", -3.0, 0.72)
+		_play_sfx("whoosh", -8.0, 0.62)
+		if attacker_id == _local_peer:
+			_haptic(12)
+			_shake(0.12)
+		if victim_id == _local_peer:
+			_haptic(30)
+			_flash_screen(Color(0.50, 0.72, 1.0, 0.16))
+			_shake(0.32)
+		print("[BLOCK] vic=", victim_id, " chip=", snappedf(dmg, 0.1))
+		_update_hud()
+		return
 	attacker.energy = minf(100.0, attacker.energy + 14.0)
 	victim.energy = minf(100.0, victim.energy + 8.0)
+	if guard_break:
+		victim.apply_stun(0.60)
+		victim.guarding = false
 	victim.on_hit(dmg, dir, knock, is_super, kind)
+	if kind == "freeze":
+		victim.apply_freeze(0.95)
+		 
 	if attacker_id == _local_peer:
 		_haptic(60 if is_super else 26)
 	if victim_id == _local_peer:
 		_haptic(120 if is_super else 62)
-	var hit_pos = victim.global_position + Vector3(0, 1.15, 0)
-	_spawn_burst(hit_pos, Color(1.0, 0.88, 0.38), 30 if is_super else 12, 9.0 if is_super else 4.5, 0.14 if is_super else 0.085)
-	_spawn_shockwave(victim.global_position + Vector3(0, 0.12, 0), Color(1.0, 0.82, 0.40), 4.2 if is_super else 1.7, 0.45 if is_super else 0.22)
-	_flash_light(hit_pos, Color(1.0, 0.75, 0.30), 5.0 if is_super else 2.4, 0.28 if is_super else 0.16)
-	_spawn_damage_number(victim.global_position + Vector3(0, 2.0, 0), int(round(dmg)), is_super)
-	if kind == "super":
+	var big = is_super or kind in ["quake", "roar", "blast", "charge"]
+	var hit_pos = victim.global_position + Vector3(0, 0.95, 0)
+	var spark_col := Color(1.0, 0.86, 0.42)
+	match kind:
+		"freeze":
+			spark_col = Color(0.55, 0.86, 1.0)
+		"pierce", "teleport":
+			spark_col = Color(0.95, 0.55, 1.0)
+		"blast", "quake", "roar":
+			spark_col = Color(1.0, 0.58, 0.28)
+	_spawn_burst(hit_pos, spark_col, 34 if big else 16, 10.0 if big else 5.2, 0.15 if big else 0.09)
+	_spawn_burst(hit_pos, Color(1.0, 0.97, 0.86), 14 if big else 7, 7.5 if big else 3.6, 0.07 if big else 0.05)
+	_spawn_spark_lines(hit_pos, spark_col, 14 if big else 8, dir)
+	_spawn_guard_ring(hit_pos)
+	_spawn_shockwave(victim.global_position + Vector3(0, 0.12, 0), spark_col, 4.6 if is_super else 2.0, 0.46 if is_super else 0.24)
+	_flash_light(hit_pos, spark_col.lerp(Color(1, 0.8, 0.4), 0.5), 5.5 if big else 2.6, 0.30 if big else 0.16)
+	_spawn_damage_number(victim.global_position + Vector3(0, 1.70, 0), int(round(dmg)), is_super or big)
+	if guard_break:
+		_spawn_ring_text(victim.global_position + Vector3(0, 2.10, 0), "GUARDA QUEBRADA!", Color(1.0, 0.55, 0.35))
+	if is_super:
 		_play_sfx("heavy", 0.0, 0.85)
-		_play_sfx("punch", -2.0, 0.70)
+		_play_sfx("blast", -3.0, 0.78)
 	elif kind == "kick":
 		_play_sfx("kick", -1.0, randf_range(0.92, 1.08))
 		_play_sfx("punch", -4.0, randf_range(0.90, 1.10))
-	else:
-		var w = ""
-		if attacker:
-			w = CHARACTERS[attacker.char_idx % CHARACTERS.size()].weapon
-		if w == "Katana" or w == "Kunai":
-			_play_sfx("whoosh", -2.0, randf_range(1.4, 1.7))
-		elif w == "Correntes":
-			_play_sfx("whoosh", -3.0, randf_range(0.6, 0.8))
-		elif w == "Blaster":
-			_play_sfx("blast", -6.0, randf_range(1.1, 1.3))
-		else:
-			_play_sfx("punch", -2.0, randf_range(0.92, 1.10))
-		if combo >= 2:
-			_play_sfx("punch_combo", -6.0, randf_range(0.95, 1.10))
+	elif kind == "punch" or kind == "ranged":
+		match wkind:
+			"steel":
+				_play_sfx("whoosh", -3.0, randf_range(1.4, 1.7))
+				_play_sfx("punch", -7.0, randf_range(1.15, 1.30))
+			"heavy":
+				_play_sfx("heavy", -6.0, randf_range(1.0, 1.15))
+				_play_sfx("punch", -3.0, randf_range(0.85, 1.0))
+			"magic":
+				_play_sfx("charge", -6.0, randf_range(1.3, 1.6))
+				_play_sfx("blast", -9.0, randf_range(1.3, 1.5))
+			_:
+				_play_sfx("punch", -2.0, randf_range(0.92, 1.10))
+		if kind == "punch" and combo >= 2:
+			_play_sfx("punch_combo", -7.0, randf_range(0.95, 1.10))
+	elif is_skill:
+		match kind:
+			"freeze":
+				_play_sfx("charge", -4.0, 1.5)
+				_play_sfx("click", -3.0, 0.6)
+			"teleport":
+				_play_sfx("whoosh", -2.0, 1.5)
+				_play_sfx("punch", -2.0, 1.2)
+			"pierce":
+				_play_sfx("blast", -4.0, 1.5)
+				_play_sfx("heavy", -5.0, 1.2)
+			_:
+				_play_sfx("blast", -3.0, 0.95)
+				_play_sfx("heavy", -3.0, 0.9)
 	if attacker_id == _local_peer:
 		_show_combo(combo)
-		_shake(0.28 if not is_super else 0.65)
+		_shake(0.30 if not big else 0.70)
 	if victim_id == _local_peer:
 		combo_label.visible = false
-		_flash_screen(Color(1.0, 0.20, 0.22, 0.32 if not is_super else 0.55))
-		_shake(0.50 if not is_super else 1.0)
+		_flash_screen(Color(1.0, 0.20, 0.22, 0.34 if not big else 0.58))
+		_shake(0.52 if not big else 1.0)
 	if is_super:
 		_cam_zoom = -6.5
 		_flash_screen(Color(1.0, 0.90, 0.55, 0.45))
 		_shake(1.0)
 	_update_hud()
+
+@rpc("authority", "call_remote", "reliable")
+func net_snap(peer_id: int, pos: Vector3, yaw: float):
+	var p = _players.get(peer_id)
+	if p == null or p.is_local:
+		return
+	p.global_position = Vector3(pos.x, GROUND_Y, 0.0)
+	p.target_pos = p.global_position
+	p.rotation.y = yaw
+	p.target_yaw = yaw
 
 @rpc("authority", "call_local", "reliable")
 func play_action(peer_id: int, kind: String, yaw: float):
@@ -2279,11 +2749,8 @@ func play_action(peer_id: int, kind: String, yaw: float):
 		return
 	p.rotation.y = yaw
 	p.play_action_anim(kind)
-	spawn_slash_vfx(p.global_position, yaw, p.color, kind == "kick")
-	if kind == "ranged":
-		_play_sfx("whoosh", -8.0, randf_range(1.3, 1.6))
-	else:
-		_play_sfx("whoosh", -15.0, randf_range(0.9, 1.1))
+	_spawn_weapon_slash(p, yaw, kind)
+	_play_sfx("whoosh", -15.0, randf_range(0.9, 1.1))
 
 @rpc("authority", "call_local", "reliable")
 func play_ranged(peer_id: int, victim_id: int, yaw: float):
@@ -2293,10 +2760,70 @@ func play_ranged(peer_id: int, victim_id: int, yaw: float):
 	p.rotation.y = yaw
 	p.play_action_anim("ranged")
 	var v = _players.get(victim_id)
-	var target = v.global_position + Vector3(0, 1.15, 0) if v else p.global_position + Vector3(sin(yaw) * 6.0, 1.15, 0)
-	spawn_slash_vfx(p.global_position, yaw, p.color, false)
-	_spawn_projectile(p.global_position + Vector3(0, 1.15, 0), target, p.color)
+	var wkind = str(CharData.get_char(p.char_idx).weapon_kind)
+	var start = p.global_position + Vector3(signf(sin(yaw)) * 0.65, 0.95, 0.12)
+	var target = v.global_position + Vector3(0, 0.92, 0) if v else p.global_position + Vector3(sin(yaw) * 6.0, 0.92, 0)
+	if wkind == "magic" or wkind == "heavy":
+		_spawn_projectile(start, target, p.color, wkind)
+	else:
+		_spawn_projectile(start, target, p.color, "bolt")
+	_spawn_weapon_slash(p, yaw, "ranged")
 	_play_sfx("blast", -8.0, randf_range(1.15, 1.35))
+
+@rpc("authority", "call_local", "reliable")
+func play_skill(peer_id: int, yaw: float, from_pos: Vector3):
+	var p = _players.get(peer_id)
+	if p == null:
+		return
+	var def: Dictionary = CharData.get_char(p.char_idx)
+	var sk: Dictionary = def.skill
+	p.skill_cd = float(sk.cd)
+	if from_pos.distance_to(p.global_position) > 0.4:
+		# teleport happened: show the trail of both ends
+		_spawn_burst(from_pos + Vector3(0, 1.0, 0), Color(0.55, 0.35, 0.95), 20, 4.5, 0.10)
+		_spawn_shockwave(from_pos + Vector3(0, 0.12, 0), Color(0.55, 0.35, 0.95), 2.2, 0.30)
+	p.rotation.y = yaw
+	p.play_action_anim("skill")
+	var kind := str(sk.type)
+	var fwd = Vector3(signf(sin(yaw)), 0.0, 0.0)
+	var base = p.global_position
+	var opp = opponent(p)
+	var target = opp.global_position + Vector3(0, 0.92, 0) if opp else base + fwd * 4.0 + Vector3(0, 0.92, 0)
+	match kind:
+		"charge":
+			_spawn_burst(base + Vector3(0, 0.4, 0), p.color, 14, 4.0, 0.09)
+			_spawn_shockwave(base + Vector3(0, 0.12, 0), p.color, 2.0, 0.3)
+			_play_sfx("dash", -3.0, 0.85)
+			_play_sfx("heavy", -8.0, 1.1)
+		"teleport":
+			_spawn_burst(base + Vector3(0, 1.0, 0), Color(0.50, 0.30, 0.95), 22, 5.0, 0.11)
+			_play_sfx("dash", -3.0, 1.4)
+		"freeze":
+			_spawn_projectile(base + Vector3(fwd.x * 0.65, 0.95, 0.12), target, Color(0.55, 0.86, 1.0), "ice")
+			_play_sfx("charge", -5.0, 1.4)
+		"pierce":
+			_spawn_projectile(base + Vector3(fwd.x * 0.65, 0.95, 0.12), target, Color(0.95, 0.55, 1.0), "arrow")
+			_play_sfx("blast", -5.0, 1.55)
+		"blast":
+			_spawn_projectile(base + Vector3(fwd.x * 0.65, 0.95, 0.12), target, Color(1.0, 0.58, 0.28), "fire")
+			_play_sfx("blast", -3.0, 0.9)
+			_play_sfx("charge", -5.0, 0.9)
+		"quake":
+			_spawn_shockwave(base + Vector3(0, 0.08, 0), p.color, float(sk.range) * 1.05, 0.42)
+			_spawn_shockwave(base + Vector3(0, 0.10, 0), Color(1.0, 0.85, 0.55), float(sk.range) * 0.7, 0.30)
+			_spawn_burst(base + Vector3(0, 0.2, 0), Color(1.0, 0.78, 0.44), 26, 6.0, 0.10)
+			_play_sfx("heavy", -2.0, 0.8)
+			_shake(0.55)
+		"roar":
+			_spawn_shockwave(base + Vector3(0, 0.10, 0), p.color, float(sk.range) * 1.05, 0.40)
+			_spawn_burst(base + Vector3(0, 1.1, 0), Color(1.0, 0.72, 0.4), 26, 7.0, 0.11)
+			_play_sfx("charge", -3.0, 0.75)
+			_play_sfx("heavy", -5.0, 1.0)
+			_shake(0.45)
+		_:
+			_spawn_burst(base + Vector3(fwd.x * 0.8, 1.2, 0), p.color, 12, 4.0, 0.08)
+	_spawn_weapon_slash(p, yaw, "skill")
+	_play_sfx("whoosh", -9.0, 0.85)
 
 @rpc("authority", "call_local", "reliable")
 func play_super(peer_id: int, yaw: float):
@@ -2332,6 +2859,11 @@ func round_over(winner_id: int, scores: Dictionary, match_over: bool):
 	_match_over = match_over
 	_haptic(150 if match_over else 110)
 	_scores = scores.duplicate()
+	if _offline:
+		_ai_mem["rounds"] = int(_ai_mem.get("rounds", 0)) + 1
+		if winner_id == _local_peer:
+			_ai_mem["player_wins"] = int(_ai_mem.get("player_wins", 0)) + 1
+		_save_ai_memory()
 	for id in _players.keys():
 		var p = _players[id]
 		if p:
@@ -2453,24 +2985,26 @@ func _build_char_select():
 	title.add_theme_constant_override("outline_size", 10)
 	vbox.add_child(title)
 
-	var hbox = HBoxContainer.new()
-	hbox.add_theme_constant_override("separation", 12)
-	hbox.alignment = BoxContainer.ALIGNMENT_CENTER
+	var hbox = GridContainer.new()
+	hbox.columns = 3
+	hbox.add_theme_constant_override("h_separation", 12)
+	hbox.add_theme_constant_override("v_separation", 10)
+	hbox.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	vbox.add_child(hbox)
 
 	char_buttons.clear()
 	for i in CHARACTERS.size():
 		var c = CHARACTERS[i]
 		var b = Button.new()
-		b.text = c.name + "\n" + c.weapon + "\n" + c.super
-		_style_button(b, c.color, 16)
-		b.custom_minimum_size = Vector2(210, 150)
+		b.text = "%s\n%s  •  %s" % [c.name, c.weapon, c.skill.name]
+		_style_button(b, c.color, 15)
+		b.custom_minimum_size = Vector2(300, 78)
 		if ResourceLoader.exists(c.icon):
 			var tex = load(c.icon)
 			if tex:
 				b.icon = tex
 				b.expand_icon = true
-				b.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
+				b.icon_alignment = HORIZONTAL_ALIGNMENT_LEFT
 		b.pressed.connect(_on_char_button_pressed.bind(i))
 		char_buttons.append(b)
 		hbox.add_child(b)
@@ -2502,11 +3036,13 @@ func _show_char_select():
 		var b = char_buttons[i]
 		var unlocked = _is_unlocked(i)
 		b.disabled = not unlocked
+		var ci = CHARACTERS[i]
+		b.text = "%s\n%s  •  %s" % [ci.name, ci.weapon, ci.skill.name]
 		if unlocked:
 			b.modulate = Color(0.72, 0.72, 0.72, 1.0)
 		else:
 			b.modulate = Color(0.35, 0.35, 0.35, 0.6)
-			b.text = CHARACTERS[i].name + "\nBLOQUEADO\n" + str(CHARACTERS[i].xp_cost) + " XP"
+			b.text = ci.name + "\nBLOQUEADO\n" + str(ci.xp_cost) + " XP"
 	if char_info_label:
 		char_info_label.text = "Toque em um lutador e confirme. XP: %d" % _xp
 	if char_select_layer:
@@ -2529,7 +3065,7 @@ func _on_char_button_pressed(idx: int):
 	_selected_char_idx = idx
 	var c = CHARACTERS[idx % CHARACTERS.size()]
 	if char_info_label:
-		char_info_label.text = "%s  •  %s  •  Arma: %s  •  Super: %s" % [c.name, c.gender, c.weapon, c.super]
+		char_info_label.text = "%s  •  Arma: %s  •  Habilidade: %s  •  Super: %s" % [c.name, c.weapon, c.skill.name, c.super_name]
 	if char_confirm_btn:
 		char_confirm_btn.disabled = false
 	for i in char_buttons.size():
@@ -2603,39 +3139,178 @@ func submit_char(idx: int):
 	_check_char_selections()
 
 # ---------------------------------------------------------------- VFX
-func _spawn_burst(pos: Vector3, color: Color, amount: int, speed: float, size: float):
-	var p = CPUParticles3D.new()
-	p.amount = amount
-	p.lifetime = 0.6
-	p.one_shot = true
-	p.explosiveness = 0.95
-	p.emitting = false
-	p.emission_shape = CPUParticles3D.EMISSION_SHAPE_SPHERE
-	p.emission_sphere_radius = 0.16
-	p.direction = Vector3.UP
-	p.spread = 180.0
-	p.gravity = Vector3(0, -5.0, 0)
-	p.initial_velocity_min = speed * 0.45
-	p.initial_velocity_max = speed
-	p.scale_amount_min = size * 0.55
-	p.scale_amount_max = size
-	p.color = color
-	var quad = QuadMesh.new()
-	quad.size = Vector2(0.1, 0.1)
+func _soft_tex() -> GradientTexture2D:
+	if _soft_tex_cache != null:
+		return _soft_tex_cache
+	var g = Gradient.new()
+	g.offsets = PackedFloat32Array([0.0, 0.28, 0.62, 1.0])
+	g.colors = PackedColorArray([Color(1, 1, 1, 1), Color(1, 1, 1, 0.82), Color(1, 1, 1, 0.26), Color(1, 1, 1, 0)])
+	var gt = GradientTexture2D.new()
+	gt.gradient = g
+	gt.fill = GradientTexture2D.FILL_RADIAL
+	gt.fill_from = Vector2(0.5, 0.5)
+	gt.fill_to = Vector2(1.0, 0.5)
+	gt.width = 64
+	gt.height = 64
+	_soft_tex_cache = gt
+	return gt
+
+func _streak_tex() -> GradientTexture2D:
+	var g = Gradient.new()
+	g.offsets = PackedFloat32Array([0.0, 0.25, 0.6, 1.0])
+	g.colors = PackedColorArray([Color(1, 1, 1, 0), Color(1, 1, 1, 0.85), Color(1, 1, 1, 0.55), Color(1, 1, 1, 0)])
+	var gt = GradientTexture2D.new()
+	gt.gradient = g
+	gt.fill = GradientTexture2D.FILL_LINEAR
+	gt.fill_from = Vector2(0.5, 0.0)
+	gt.fill_to = Vector2(0.5, 1.0)
+	gt.width = 16
+	gt.height = 64
+	return gt
+
+func _spark_mesh(size: Vector2) -> QuadMesh:
 	var mat = StandardMaterial3D.new()
 	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	mat.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+	mat.billboard_keep_scale = true
 	mat.vertex_color_use_as_albedo = true
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
-	mat.albedo_color = color
+	mat.albedo_color = Color(1, 1, 1, 1)
+	mat.albedo_texture = _soft_tex()
 	mat.disable_receive_shadows = true
-	quad.material = mat
-	p.mesh = quad
+	var q = QuadMesh.new()
+	q.size = size
+	q.material = mat
+	return q
+
+func _make_fade_ramp(a0 := 1.0) -> Gradient:
+	var g = Gradient.new()
+	g.offsets = PackedFloat32Array([0.0, 0.55, 1.0])
+	g.colors = PackedColorArray([Color(1, 1, 1, a0), Color(1, 1, 1, a0 * 0.85), Color(1, 1, 1, 0)])
+	return g
+
+func _spawn_burst(pos: Vector3, color: Color, amount: int, speed: float, size: float):
+	var p = CPUParticles3D.new()
+	p.amount = amount
+	p.lifetime = 0.55
+	p.one_shot = true
+	p.explosiveness = 0.93
+	p.randomness = 0.4
+	p.emitting = false
+	p.emission_shape = CPUParticles3D.EMISSION_SHAPE_SPHERE
+	p.emission_sphere_radius = 0.12
+	p.direction = Vector3.UP
+	p.spread = 180.0
+	p.gravity = Vector3(0, -4.5, 0)
+	p.initial_velocity_min = speed * 0.40
+	p.initial_velocity_max = speed
+	p.damping_min = speed * 0.6
+	p.damping_max = speed * 1.1
+	p.scale_amount_min = size * 0.45
+	p.scale_amount_max = size
+	p.scale_amount_curve = null
+	p.color = color
+	p.color_ramp = _make_fade_ramp(1.0)
+	p.mesh = _spark_mesh(Vector2(0.10, 0.10))
 	p.position = pos
 	p.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(p)
 	p.emitting = true
-	get_tree().create_timer(1.2).timeout.connect(p.queue_free)
+	get_tree().create_timer(1.1).timeout.connect(p.queue_free)
+
+func _spawn_spark_lines(pos: Vector3, color: Color, amount: int, dir: Vector3):
+	# fast elongated embers shooting out of the impact (velocity aligned streaks)
+	var p = CPUParticles3D.new()
+	p.amount = amount
+	p.lifetime = 0.32
+	p.one_shot = true
+	p.explosiveness = 0.96
+	p.randomness = 0.25
+	p.emitting = false
+	p.emission_shape = CPUParticles3D.EMISSION_SHAPE_SPHERE
+	p.emission_sphere_radius = 0.10
+	p.direction = Vector3(dir.x * 0.7, 0.55, 0.35).normalized()
+	p.spread = 70.0
+	p.gravity = Vector3(0, -7.0, 0)
+	p.initial_velocity_min = 5.0
+	p.initial_velocity_max = 11.0
+	p.damping_min = 6.0
+	p.damping_max = 12.0
+	p.scale_amount_min = 0.55
+	p.scale_amount_max = 1.35
+	p.color = color.lerp(Color(1, 0.96, 0.85), 0.35)
+	p.color_ramp = _make_fade_ramp(1.0)
+	var mat = StandardMaterial3D.new()
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.billboard_mode = BaseMaterial3D.BILLBOARD_DISABLED
+	mat.vertex_color_use_as_albedo = true
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	mat.albedo_color = Color(1, 1, 1, 1)
+	mat.albedo_texture = _streak_tex()
+	mat.disable_receive_shadows = true
+	var q = QuadMesh.new()
+	q.size = Vector2(0.05, 0.42)
+	q.material = mat
+	p.mesh = q
+	p.particle_flag_align_y = true
+	p.position = pos
+	p.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(p)
+	p.emitting = true
+	get_tree().create_timer(0.9).timeout.connect(p.queue_free)
+
+func _spawn_flash_sprite(pos: Vector3, color: Color, start_size: float, grow_to: float, dur: float):
+	var mi = MeshInstance3D.new()
+	var mat = StandardMaterial3D.new()
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+	mat.billboard_keep_scale = true
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	mat.albedo_texture = _soft_tex()
+	mat.albedo_color = Color(color.r, color.g, color.b, 0.95)
+	mat.disable_receive_shadows = true
+	var q = QuadMesh.new()
+	q.size = Vector2(1, 1)
+	mi.mesh = q
+	mi.material_override = mat
+	mi.position = pos
+	mi.scale = Vector3.ONE * start_size
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(mi)
+	var tw = create_tween()
+	tw.set_parallel(true)
+	tw.tween_property(mi, "scale", Vector3.ONE * grow_to, dur).set_trans(Tween.TRANS_QUART).set_ease(Tween.EASE_OUT)
+	tw.tween_property(mat, "albedo_color:a", 0.0, dur).set_ease(Tween.EASE_IN)
+	tw.chain().tween_callback(mi.queue_free)
+
+func _spawn_guard_ring(pos: Vector3):
+	_spawn_flash_sprite(pos, Color(0.62, 0.84, 1.0), 0.5, 1.9, 0.20)
+	_spawn_shockwave(pos, Color(0.62, 0.84, 1.0), 1.1, 0.20)
+
+func _spawn_ring_text(pos: Vector3, text: String, color: Color):
+	var lbl = Label3D.new()
+	lbl.text = text
+	lbl.font = ui_font
+	lbl.font_size = 54
+	lbl.pixel_size = 0.0052
+	lbl.modulate = color
+	lbl.outline_size = 16
+	lbl.outline_modulate = Color(0.08, 0.0, 0.03, 1.0)
+	lbl.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	lbl.no_depth_test = true
+	lbl.position = pos
+	add_child(lbl)
+	lbl.scale = Vector3.ONE * 1.3
+	var t1 = create_tween()
+	t1.tween_property(lbl, "scale", Vector3.ONE, 0.14).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	var t2 = create_tween()
+	t2.set_parallel(true)
+	t2.tween_property(lbl, "position:y", lbl.position.y + 0.7, 0.6).set_ease(Tween.EASE_OUT)
+	t2.tween_property(lbl, "modulate:a", 0.0, 0.6).set_delay(0.25).set_ease(Tween.EASE_IN)
+	t2.chain().tween_callback(lbl.queue_free)
 
 func _spawn_shockwave(pos: Vector3, color: Color, max_radius: float, duration: float):
 	var mi = MeshInstance3D.new()
@@ -2664,26 +3339,47 @@ func _spawn_shockwave(pos: Vector3, color: Color, max_radius: float, duration: f
 func _spawn_super_vfx(pos: Vector3, color: Color):
 	_spawn_shockwave(pos + Vector3(0, 0.12, 0), color, 5.6, 0.55)
 	_spawn_shockwave(pos + Vector3(0, 0.14, 0), Color(1.0, 0.92, 0.45), 4.2, 0.38)
-	_spawn_burst(pos + Vector3(0, 1.1, 0), color, 42, 11.0, 0.16)
-	_spawn_burst(pos + Vector3(0, 1.1, 0), Color(1.0, 0.95, 0.60), 24, 7.0, 0.12)
+	_spawn_flash_sprite(pos + Vector3(0, 0.8, 0.2), color, 1.3, 5.2, 0.35)
+	_spawn_burst(pos + Vector3(0, 0.9, 0), color, 48, 12.0, 0.16)
+	_spawn_burst(pos + Vector3(0, 0.9, 0), Color(1.0, 0.95, 0.60), 26, 8.0, 0.12)
+	_spawn_spark_lines(pos + Vector3(0, 0.9, 0), color, 18, Vector3(1, 0.6, 0.2))
 	_flash_light(pos + Vector3(0, 1.6, 0), Color(1.0, 0.85, 0.40), 8.0, 0.5)
 
 func spawn_dash_vfx(pos: Vector3, color: Color):
-	_spawn_burst(pos + Vector3(0, 0.35, 0), color, 8, 2.5, 0.06)
+	_spawn_burst(pos + Vector3(0, 0.35, 0), color, 10, 2.8, 0.07)
+	_spawn_flash_sprite(pos + Vector3(0, 0.7, 0.3), color, 0.6, 1.7, 0.22)
 
 func spawn_slam_vfx(pos: Vector3, color: Color):
-	_spawn_shockwave(pos + Vector3(0, 0.12, 0), color, 2.8, 0.32)
-	_spawn_burst(pos + Vector3(0, 0.12, 0), color, 12, 3.2, 0.07)
+	_spawn_shockwave(pos + Vector3(0, 0.10, 0), color, 2.8, 0.34)
+	_spawn_shockwave(pos + Vector3(0, 0.12, 0), Color(1.0, 0.9, 0.6), 1.8, 0.24)
+	_spawn_burst(pos + Vector3(0, 0.12, 0), color, 18, 3.6, 0.08)
+	_spawn_spark_lines(pos + Vector3(0, 0.15, 0), color, 10, Vector3(0.4, 1.0, 0.3))
 	_play_sfx("heavy", -10.0, 1.35)
 	_shake(0.28)
 	_haptic(22)
 
 func spawn_slash_vfx(pos: Vector3, yaw: float, color: Color, big: bool = false):
 	var fwd = Vector3(signf(sin(yaw)), 0.0, 0.0)
-	var center = pos + fwd * (1.05 if big else 0.85) + Vector3(0, 1.15, 0)
+	var center = pos + fwd * (0.9 if big else 0.72) + Vector3(0, 0.9, 0)
 	var dir = -1.0 if sin(yaw) >= 0.0 else 1.0
 	_spawn_slash_arc(center, color, 1.30 if big else 0.95, dir * (1.25 if big else 0.95), 0.30 if big else 0.22)
-	_spawn_burst(center, Color(1.0, 0.92, 0.70), 10 if big else 5, 4.5 if big else 2.6, 0.07 if big else 0.05)
+	_spawn_burst(center, color.lightened(0.5), 8 if big else 5, 3.4 if big else 2.2, 0.06)
+
+func _spawn_weapon_slash(p: Fighter, yaw: float, kind: String):
+	var is_big = kind == "kick" or kind == "super" or kind == "skill"
+	var fwd = Vector3(signf(sin(yaw)), 0.0, 0.0)
+	var center = p.global_position + fwd * (0.9 if is_big else 0.75) + Vector3(0, 0.9, 0)
+	var dirr = -1.0 if sin(yaw) >= 0.0 else 1.0
+	var col: Color = p.color
+	var wk = str(CharData.get_char(p.char_idx).weapon_kind)
+	var arc_scale = 1.45 if is_big else 1.05
+	var rot = dirr * (1.30 if is_big else 0.95)
+	if kind == "ranged":
+		arc_scale = 0.7
+	_spawn_slash_arc(center, col, arc_scale, rot, 0.28 if is_big else 0.22)
+	if wk == "magic" and kind != "punch":
+		_spawn_flash_sprite(p.global_position + fwd * 0.75 + Vector3(0, 0.95, 0.2), col.lightened(0.4), 0.5, 1.8, 0.25)
+	_spawn_burst(center, col.lightened(0.5), 6, 2.6, 0.06)
 
 func _build_arc_mesh(radius: float, width: float, span: float, segs: int = 20) -> ArrayMesh:
 	var st = SurfaceTool.new()
@@ -2737,40 +3433,93 @@ func _spawn_slash_arc(center: Vector3, color: Color, size: float, rot_z: float, 
 	tw.tween_property(mat, "emission_energy_multiplier", 0.0, life).set_ease(Tween.EASE_IN)
 	tw.chain().tween_callback(mi.queue_free)
 
-func _spawn_projectile(from: Vector3, to: Vector3, color: Color):
+func _spawn_projectile(from: Vector3, to: Vector3, color: Color, style := "bolt"):
+	var size := 0.42
+	var core_col := color.lerp(Color(1, 1, 1), 0.55)
+	match style:
+		"fire":
+			size = 0.62
+			core_col = Color(1.0, 0.72, 0.36)
+		"ice":
+			size = 0.48
+			core_col = Color(0.72, 0.92, 1.0)
+		"arrow":
+			size = 0.40
+			core_col = color.lerp(Color(1, 1, 1), 0.6)
+		"heavy":
+			size = 0.56
+			core_col = Color(1.0, 0.86, 0.55)
+	# soft glowing orb (billboard sprite, never a square)
 	var mi = MeshInstance3D.new()
-	var sm = SphereMesh.new()
-	sm.radius = 0.16
-	sm.height = 0.32
-	sm.radial_segments = 12
-	sm.rings = 6
-	mi.mesh = sm
 	var mat = StandardMaterial3D.new()
 	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	mat.albedo_color = color
-	mat.emission_enabled = true
-	mat.emission = color
-	mat.emission_energy_multiplier = 4.0
+	mat.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+	mat.billboard_keep_scale = true
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	mat.albedo_texture = _soft_tex()
+	mat.albedo_color = Color(core_col.r, core_col.g, core_col.b, 1.0)
+	mat.disable_receive_shadows = true
+	var q = QuadMesh.new()
+	q.size = Vector2(1, 1)
+	mi.mesh = q
 	mi.material_override = mat
 	mi.position = from
+	mi.scale = Vector3.ONE * size
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(mi)
-	var glow = _add_omni(mi, Vector3.ZERO, color, 1.6, 3.0)
+	var glow = _add_omni(mi, Vector3.ZERO, color, 1.8, 3.2)
+	# trailing embers while flying
+	var trail_p = CPUParticles3D.new()
+	trail_p.amount = 18
+	trail_p.lifetime = 0.30
+	trail_p.local_coords = false
+	trail_p.emission_shape = CPUParticles3D.EMISSION_SHAPE_SPHERE
+	trail_p.emission_sphere_radius = 0.05
+	trail_p.direction = Vector3(0, 0, 0)
+	trail_p.spread = 180.0
+	trail_p.gravity = Vector3(0, 0.6, 0)
+	trail_p.initial_velocity_min = 0.1
+	trail_p.initial_velocity_max = 0.6
+	trail_p.scale_amount_min = 0.10
+	trail_p.scale_amount_max = 0.26
+	trail_p.color = color.lerp(Color(1, 0.9, 0.7), 0.3)
+	trail_p.color_ramp = _make_fade_ramp(1.0)
+	trail_p.mesh = _spark_mesh(Vector2(0.10, 0.10))
+	trail_p.position = from
+	trail_p.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(trail_p)
 	var dist = from.distance_to(to)
-	var dur = clampf(dist / 26.0, 0.08, 0.30)
+	var dur = clampf(dist / 24.0, 0.10, 0.34)
+	var mid = (from + to) * 0.5 + Vector3(0, 0.35 if style in ["fire", "ice", "bolt"] else 0.0, 0)
 	var tw = create_tween()
-	tw.set_parallel(true)
-	tw.tween_property(mi, "position", to, dur).set_ease(Tween.EASE_IN)
-	tw.tween_property(mi, "scale", Vector3(1.6, 1.6, 1.6), dur).from(Vector3(1, 1, 1))
-	tw.chain().tween_callback(func():
-		_spawn_burst(to, color, 10, 4.0, 0.08)
-		mi.queue_free()
+	# simple ballistic-looking arc with 2 segments
+	tw.tween_method(func(t: float):
+		if not is_instance_valid(mi):
+			return
+		var a = from.lerp(mid, t)
+		var b = mid.lerp(to, t)
+		mi.position = a.lerp(b, t)
+		trail_p.position = mi.position
+	, 0.0, 1.0, dur).set_ease(Tween.EASE_IN_OUT)
+	tw.tween_callback(func():
+		trail_p.emitting = false
+		_spawn_burst(to, color, 14, 5.0, 0.10)
+		_spawn_burst(to, Color(1, 0.95, 0.82), 8, 7.5, 0.08)
+		_spawn_spark_lines(to, color, 10, Vector3(0.5, 0.6, 0.2))
+		_spawn_flash_sprite(to, color, 0.4, 2.2, 0.22)
+		_spawn_shockwave(to, color, 1.5 if style in ["fire", "heavy"] else 1.0, 0.26)
+		_flash_light(to, color, 3.0, 0.20)
+		if is_instance_valid(mi):
+			mi.queue_free()
 		if glow and is_instance_valid(glow):
 			glow.queue_free()
 	)
-	get_tree().create_timer(dur + 0.4).timeout.connect(func():
+	get_tree().create_timer(dur + 0.8).timeout.connect(func():
 		if is_instance_valid(mi):
 			mi.queue_free()
+		if is_instance_valid(trail_p):
+			trail_p.queue_free()
 	)
 
 func _spawn_damage_number(pos: Vector3, amount: int, is_super: bool):
@@ -2823,6 +3572,7 @@ func _start_demo():
 	_local_peer = 1
 	_client_id = 2
 	_char_map = {1: int(_demo_chars[0]), 2: int(_demo_chars[1])}
+	print("[DEMO] chars=", _char_map)
 	_scores = {1: 1, 2: 0}
 	_round = 2
 	_match_over = false
@@ -2859,16 +3609,21 @@ func _haptic(ms: int):
 	Input.vibrate_handheld(ms)
 
 func _weapon_reach(char_idx: int, kind: String) -> float:
-	# [punch, kick] reach in meters, based on the weapon length
-	var table := [
-		[2.40, 2.85], # katana
-		[2.15, 2.65], # gauntlets
-		[2.70, 3.30], # flail
-		[2.35, 2.95], # kunai
-		[2.25, 2.85], # blaster
-	]
-	var row = table[char_idx % 5]
-	return float(row[0]) if kind == "punch" else float(row[1])
+	# reach comes from the fighter stats; longer weapons hit further
+	var c = CharData.get_char(char_idx)
+	var r := float(c.range)
+	match kind:
+		"punch":
+			return r
+		"kick":
+			return r * 1.08
+		"ranged":
+			return r + 5.0
+		"super":
+			return r * 1.12 + 0.4
+		"skill":
+			return float(c.skill.range)
+	return r
 
 func _letterbox(on: bool):
 	if letter_top == null:
@@ -2929,7 +3684,7 @@ func _super_cinematic(p: Fighter):
 		_speed_mat.set_shader_parameter("line_color", Color(1.0, 0.88, 0.58).lerp(Color(col.r, col.g, col.b), 0.35))
 	_speed_target = 1.0
 	_letterbox(true)
-	_show_super_title(char_info.super, col)
+	_show_super_title(str(char_info.super_name), col)
 	if sunset != null:
 		sunset.set_super_dark(true)
 	p.set_shadow_form(true)
