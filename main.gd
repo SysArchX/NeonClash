@@ -6,7 +6,16 @@ const DISCOVERY_TAG := "NEONCLASH"
 const GROUND_Y := 1.56
 const ARENA_RADIUS := 3.05
 const WIN_SCORE := 3
-const CHAR_NAMES := ["SAMURAI", "ROBÔ", "ANDROIDE", "GAMER", "SOLDADO"]
+const DEBUG_UNLOCK_ALL := true
+const CHAR_NAMES := ["SAMURAI", "ROBÔ", "ANDROIDE", "NINJA", "SOLDADO"]
+
+const CHARACTERS := [
+	{"name": "SAMURAI", "gender": "Homem", "weapon": "Katana", "super": "Corte Relâmpago", "damage": 26.0, "knock": 7.0, "range": 4.2, "color": Color(0.85, 0.78, 0.55), "xp_cost": 0, "icon": "res://assets/icons/sword.png"},
+	{"name": "ROBÔ", "gender": "Robô", "weapon": "Punhos", "super": "Punho de Ferro", "damage": 22.0, "knock": 9.0, "range": 3.6, "color": Color(0.62, 0.68, 0.78), "xp_cost": 200, "icon": "res://assets/icons/fist.png"},
+	{"name": "ANDROIDE", "gender": "Androide", "weapon": "Correntes", "super": "Pulso de Energia", "damage": 24.0, "knock": 6.0, "range": 4.6, "color": Color(0.30, 0.85, 0.95), "xp_cost": 400, "icon": "res://assets/icons/chain.png"},
+	{"name": "NINJA", "gender": "Mulher", "weapon": "Kunai", "super": "Vendaval", "damage": 20.0, "knock": 11.0, "range": 4.0, "color": Color(0.95, 0.40, 0.60), "xp_cost": 600, "icon": "res://assets/icons/sword.png"},
+	{"name": "SOLDADO", "gender": "Homem", "weapon": "Blaster", "super": "Tiro de Canhão", "damage": 28.0, "knock": 8.0, "range": 5.0, "color": Color(0.78, 0.62, 0.32), "xp_cost": 800, "icon": "res://assets/icons/blaster.png"},
+]
 
 var COLORS := {
 	1: Color(0.08, 0.82, 1.0),
@@ -14,8 +23,8 @@ var COLORS := {
 }
 
 const ATTACKS := {
-	"punch": {"lock": 0.50, "cooldown": 0.53, "range": 2.15, "dot": 0.30, "damage": 11.0, "knock": 3.2},
-	"kick": {"lock": 0.68, "cooldown": 0.71, "range": 2.55, "dot": 0.18, "damage": 17.0, "knock": 5.0},
+	"punch": {"lock": 0.42, "cooldown": 0.46, "range": 2.05, "dot": 0.28, "damage": 6.0, "knock": 2.6},
+	"kick": {"lock": 0.60, "cooldown": 0.64, "range": 2.45, "dot": 0.16, "damage": 10.0, "knock": 4.2},
 }
 
 const SFX_FILES := {
@@ -74,13 +83,28 @@ var flash_rect: ColorRect
 var menu_hint: Label
 
 var _float_rings: Array[MeshInstance3D] = []
+var char_select_layer: Control
+var char_buttons: Array[Button] = []
+var char_info_label: Label
+var char_wait_label: Label
+var char_confirm_btn: Button
+var _selected_char_idx := -1
+var _char_selections := {}
 var _showcase_chars: Array = []
 var _showcase_timer := 0.0
 
 var _state := "menu"
 var _status_mode := ""
 var _online := false
+var _offline := false
 var _demo := false
+var _ai_timer := 0.0
+var _xp := 0
+var _unlocked := [true, false, false, false, false]
+var _selected_room := ""
+var _room_list: Array = []
+var _room_select_layer: Control
+var _room_buttons: Array[Button] = []
 var _host_udp: PacketPeerUDP
 var _discovery_udp: PacketPeerUDP
 var _broadcast_timer := 0.0
@@ -125,6 +149,7 @@ func _ready():
 	_build_camera()
 	_build_ui()
 	_connect_network()
+	_load_xp()
 	_show_menu()
 	_handle_cmdline()
 
@@ -198,12 +223,12 @@ func _build_environment():
 	env = Environment.new()
 	var sky = Sky.new()
 	var sm = ProceduralSkyMaterial.new()
-	sm.sky_top_color = Color(0.008, 0.004, 0.05)
-	sm.sky_horizon_color = Color(0.22, 0.03, 0.20)
+	sm.sky_top_color = Color(0.08, 0.10, 0.16)
+	sm.sky_horizon_color = Color(0.22, 0.26, 0.34)
 	sm.sky_curve = 0.14
 	sm.sky_energy_multiplier = 0.9
-	sm.ground_bottom_color = Color(0.008, 0.004, 0.02)
-	sm.ground_horizon_color = Color(0.22, 0.03, 0.20)
+	sm.ground_bottom_color = Color(0.06, 0.07, 0.10)
+	sm.ground_horizon_color = Color(0.22, 0.26, 0.34)
 	sm.ground_curve = 0.08
 	sky.sky_material = sm
 	env.background_mode = Environment.BG_SKY
@@ -214,18 +239,10 @@ func _build_environment():
 	env.reflected_light_source = Environment.REFLECTION_SOURCE_SKY
 	env.tonemap_mode = Environment.TONE_MAPPER_ACES
 	env.tonemap_exposure = 1.0
-	env.glow_enabled = true
-	env.glow_intensity = 0.68
-	env.glow_strength = 0.9
-	env.glow_bloom = 0.08
-	env.glow_hdr_threshold = 1.0
-	env.glow_blend_mode = Environment.GLOW_BLEND_MODE_SCREEN
-	env.fog_enabled = true
-	env.fog_light_color = Color(0.12, 0.03, 0.24)
-	env.fog_density = 0.006
-	env.fog_sky_affect = 0.25
+	env.glow_enabled = false
+	env.fog_enabled = false
 	env.adjustment_enabled = true
-	env.adjustment_saturation = 1.18
+	env.adjustment_saturation = 1.0
 	env.adjustment_contrast = 1.06
 	env.adjustment_brightness = 1.0
 	world_env.environment = env
@@ -233,10 +250,10 @@ func _build_environment():
 
 	var sun = DirectionalLight3D.new()
 	sun.rotation_degrees = Vector3(-48, -35, 0)
-	sun.light_color = Color(0.86, 0.92, 1.0)
-	sun.light_energy = 1.15
+	sun.light_color = Color(1.0, 0.98, 0.95)
+	sun.light_energy = 1.35
 	sun.shadow_enabled = true
-	sun.directional_shadow_max_distance = 32.0
+	sun.directional_shadow_max_distance = 24.0
 	add_child(sun)
 
 func _add_omni(parent: Node3D, pos: Vector3, color: Color, energy: float, rng: float) -> OmniLight3D:
@@ -264,8 +281,8 @@ func _add_torus(parent: Node3D, inner: float, outer: float, color: Color, emissi
 	var tm = TorusMesh.new()
 	tm.inner_radius = inner
 	tm.outer_radius = outer
-	tm.rings = 64
-	tm.ring_segments = 10
+	tm.rings = 32
+	tm.ring_segments = 8
 	mi.mesh = tm
 	var m = StandardMaterial3D.new()
 	m.albedo_color = Color(0.01, 0.01, 0.01)
@@ -303,58 +320,25 @@ func _build_arena():
 	cyl.top_radius = 75.0
 	cyl.bottom_radius = 75.0
 	cyl.height = 0.04
-	cyl.radial_segments = 64
+	cyl.radial_segments = 32
 	cyl.rings = 1
 	ground.mesh = cyl
 	var gm = StandardMaterial3D.new()
-	gm.albedo_color = Color(0.012, 0.008, 0.03)
+	gm.albedo_color = Color(0.06, 0.06, 0.08)
 	gm.metallic = 0.75
 	gm.roughness = 0.22
 	ground.material_override = gm
 	ground.position = Vector3(0, -0.03, 0)
 	arena_root.add_child(ground)
 
-	# neon ring around the base on the stage
-	_add_torus(arena_root, 3.60, 3.72, Color(1.0, 0.12, 0.58), 2.2, Vector3(0, 0.965, 0))
-
-	# glowing grid overlay on the ring mat
-	var grid = MeshInstance3D.new()
-	var pm = PlaneMesh.new()
-	pm.size = Vector2(6.3, 6.3)
-	grid.mesh = pm
-	var gmat = ShaderMaterial.new()
-	gmat.shader = load("res://shaders/grid.gdshader")
-	grid.material_override = gmat
-	grid.position = Vector3(0, 1.563, 0)
-	grid.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	arena_root.add_child(grid)
-
-	# glowing orbs around the stage
-	for i in 12:
-		var ang = TAU * float(i) / 12.0
-		var orb = MeshInstance3D.new()
-		var sp = SphereMesh.new()
-		sp.radius = 0.085
-		sp.height = 0.17
-		sp.radial_segments = 12
-		sp.rings = 6
-		orb.mesh = sp
-		var om = StandardMaterial3D.new()
-		var c = Color(0.05, 0.88, 1.0) if (i % 2 == 0) else Color(1.0, 0.12, 0.58)
-		om.albedo_color = Color(0.01, 0.01, 0.01)
-		om.emission_enabled = true
-		om.emission = c
-		om.emission_energy_multiplier = 2.5
-		orb.material_override = om
-		orb.position = Vector3(cos(ang) * 4.28, 1.04, sin(ang) * 4.28)
-		orb.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		arena_root.add_child(orb)
+	# subtle stage ring
+	_add_torus(arena_root, 3.60, 3.68, Color(0.35, 0.40, 0.55), 0.6, Vector3(0, 0.965, 0))
 
 	# arena lights
-	_add_omni(arena_root, Vector3(0, 4.0, -1.5), Color(0.55, 0.22, 1.0), 1.3, 12.0)
-	_add_spot(arena_root, Vector3(-6.4, 3.6, 6.2), Vector3(0, 1.6, 0), Color(0.20, 0.85, 1.0), 2.5, 22.0, 30.0)
-	_add_spot(arena_root, Vector3(6.4, 3.6, 6.2), Vector3(0, 1.6, 0), Color(1.0, 0.25, 0.65), 2.5, 22.0, 30.0)
-	_add_spot(arena_root, Vector3(0, 9.0, 4.5), Vector3(0, 1.6, 0), Color(1.0, 0.96, 0.90), 3.0, 20.0, 40.0)
+	_add_omni(arena_root, Vector3(0, 4.0, -1.5), Color(0.95, 0.92, 0.85), 1.1, 12.0)
+	_add_spot(arena_root, Vector3(-6.4, 3.6, 6.2), Vector3(0, 1.6, 0), Color(1.0, 0.95, 0.88), 2.2, 22.0, 30.0)
+	_add_spot(arena_root, Vector3(6.4, 3.6, 6.2), Vector3(0, 1.6, 0), Color(1.0, 0.95, 0.88), 2.2, 22.0, 30.0)
+	_add_spot(arena_root, Vector3(0, 9.0, 4.5), Vector3(0, 1.6, 0), Color(1.0, 0.98, 0.92), 3.2, 20.0, 40.0)
 
 func _tune_arena_materials(inst: Node):
 	var cache := {}
@@ -402,7 +386,7 @@ func _build_camera():
 	camera = Camera3D.new()
 	camera.fov = 56.0
 	camera.near = 0.08
-	camera.far = 180.0
+	camera.far = 90.0
 	camera.position = Vector3(3.4, 7.2, 14.5)
 	add_child(camera)
 	camera.look_at(Vector3(3.0, 1.9, 0), Vector3.UP)
@@ -492,7 +476,7 @@ func _build_ui():
 	menu_layer.mouse_filter = Control.MOUSE_FILTER_STOP
 	ui_root.add_child(menu_layer)
 
-	var title = _make_label("NEON CLASH", 104, Color.WHITE)
+	var title = _make_label("CLASH", 104, Color.WHITE)
 	title.anchor_left = 0.0
 	title.anchor_right = 1.0
 	title.anchor_top = 0.0
@@ -501,14 +485,14 @@ func _build_ui():
 	title.offset_bottom = 164.0
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	title.add_theme_constant_override("outline_size", 16)
-	title.add_theme_color_override("font_outline_color", Color(0.05, 0.80, 1.0, 0.95))
-	title.add_theme_color_override("font_shadow_color", Color(1.0, 0.10, 0.60, 0.65))
+	title.add_theme_color_override("font_outline_color", Color(0.55, 0.60, 0.75, 0.95))
+	title.add_theme_color_override("font_shadow_color", Color(0.15, 0.18, 0.28, 0.65))
 	title.add_theme_constant_override("shadow_outline_size", 10)
 	title.add_theme_constant_override("shadow_offset_x", 0)
 	title.add_theme_constant_override("shadow_offset_y", 8)
 	menu_layer.add_child(title)
 
-	var sub = _make_label("LUTA 1v1  •  REDE LOCAL", 26, Color(0.84, 0.92, 1.0))
+	var sub = _make_label("LUTA 1v1  •  REDE LOCAL  •  MODO OFFLINE", 22, Color(0.84, 0.90, 0.98))
 	sub.anchor_left = 0.0
 	sub.anchor_right = 1.0
 	sub.anchor_top = 0.0
@@ -550,9 +534,15 @@ func _build_ui():
 
 	var join_btn = Button.new()
 	join_btn.text = "ENTRAR NA SALA"
-	_style_button(join_btn, Color(1.0, 0.18, 0.60), 36)
+	_style_button(join_btn, Color(0.90, 0.30, 0.45), 36)
 	join_btn.pressed.connect(_on_join_pressed)
 	vbox.add_child(join_btn)
+
+	var offline_btn = Button.new()
+	offline_btn.text = "MODO OFFLINE (vs IA)"
+	_style_button(offline_btn, Color(0.55, 0.62, 0.72), 32)
+	offline_btn.pressed.connect(_on_offline_pressed)
+	vbox.add_child(offline_btn)
 
 	var info = _make_label("Os dois jogadores precisam estar na mesma rede Wi-Fi.\nQuem criar a sala será o host.", 19, Color(0.78, 0.86, 0.98))
 	info.custom_minimum_size = Vector2(580, 0)
@@ -838,6 +828,8 @@ func _build_ui():
 	leave.pressed.connect(_on_leave_pressed)
 	gv.add_child(leave)
 
+	_build_char_select()
+
 	flash_rect = ColorRect.new()
 	_full_rect(flash_rect)
 	flash_rect.color = Color(1, 1, 1, 0)
@@ -886,6 +878,8 @@ func _free_players():
 
 func _show_menu():
 	_state = "menu"
+	_offline = false
+	_hide_room_select()
 	_status_mode = ""
 	_cam_mode = "menu"
 	_round_active = false
@@ -899,6 +893,7 @@ func _show_menu():
 	_build_showcase()
 	menu_layer.visible = true
 	status_layer.visible = false
+	_hide_char_select()
 	hud_layer.visible = false
 	gameover_layer.visible = false
 	touch_controls.visible = false
@@ -915,6 +910,7 @@ func _show_status(title_text: String, body: String, button_text: String, mode: S
 	status_layer.visible = true
 	menu_layer.visible = false
 	hud_layer.visible = false
+	_hide_char_select()
 	gameover_layer.visible = false
 	touch_controls.visible = false
 	touch_controls.set_active(false)
@@ -993,6 +989,7 @@ func _on_join_pressed():
 		return
 	_play_sfx("click")
 	_stop_discovery()
+	_room_list.clear()
 	_discovery_udp = PacketPeerUDP.new()
 	var err = _discovery_udp.bind(DISCOVERY_PORT, "0.0.0.0")
 	if err != OK:
@@ -1003,6 +1000,19 @@ func _on_join_pressed():
 	_discovery_udp.set_broadcast_enabled(true)
 	_search_timer = 0.0
 	_show_searching()
+
+func _on_offline_pressed():
+	if _state != "menu":
+		return
+	_play_sfx("click")
+	_offline = true
+	_online = false
+	_state = "char_select"
+	_char_selections.clear()
+	_local_peer = 1
+	_client_id = 0
+	_char_map = {}
+	_show_char_select()
 
 func _on_cancel_pressed():
 	_play_sfx("click")
@@ -1017,7 +1027,9 @@ func _on_rematch_pressed():
 	if not _match_over:
 		return
 	gameover_layer.visible = false
-	if _online:
+	if _offline:
+		_host_rematch()
+	elif _online:
 		if multiplayer.is_server():
 			_host_rematch()
 		else:
@@ -1047,6 +1059,67 @@ func _stop_discovery():
 		_discovery_udp.close()
 		_discovery_udp = null
 
+func _show_room_select():
+	_state = "room_select"
+	var layer = Control.new()
+	_full_rect(layer)
+	layer.mouse_filter = Control.MOUSE_FILTER_STOP
+	ui_root.add_child(layer)
+	_room_select_layer = layer
+	var dim = ColorRect.new()
+	_full_rect(dim)
+	dim.color = Color(0.0, 0.0, 0.02, 0.78)
+	dim.mouse_filter = Control.MOUSE_FILTER_STOP
+	layer.add_child(dim)
+	var center = CenterContainer.new()
+	_full_rect(center)
+	layer.add_child(center)
+	var panel = PanelContainer.new()
+	panel.add_theme_stylebox_override("panel", _make_panel_style(Color(0.08, 0.80, 1.0), 0.94))
+	center.add_child(panel)
+	var margin = MarginContainer.new()
+	margin.add_theme_constant_override("margin_left", 30)
+	margin.add_theme_constant_override("margin_right", 30)
+	margin.add_theme_constant_override("margin_top", 28)
+	margin.add_theme_constant_override("margin_bottom", 24)
+	panel.add_child(margin)
+	var vbox = VBoxContainer.new()
+	vbox.add_theme_constant_override("separation", 14)
+	vbox.alignment = BoxContainer.ALIGNMENT_CENTER
+	margin.add_child(vbox)
+	var title = _make_label("ESCOLHA A SALA", 46, Color(0.55, 0.95, 1.0))
+	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	vbox.add_child(title)
+	_room_buttons.clear()
+	for r in _room_list:
+		var b = Button.new()
+		b.text = r.name + "  (" + r.ip + ")"
+		_style_button(b, Color(0.08, 0.85, 1.0), 26)
+		b.custom_minimum_size = Vector2(520, 70)
+		b.pressed.connect(_connect_to_room.bind(r.ip, r.port))
+		_room_buttons.append(b)
+		vbox.add_child(b)
+	var back = Button.new()
+	back.text = "VOLTAR"
+	_style_button(back, Color(1.0, 0.30, 0.55), 26)
+	back.custom_minimum_size = Vector2(380, 64)
+	back.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	back.pressed.connect(func():
+		_hide_room_select()
+		_show_menu()
+	)
+	vbox.add_child(back)
+
+func _hide_room_select():
+	if _room_select_layer and is_instance_valid(_room_select_layer):
+		_room_select_layer.queue_free()
+		_room_select_layer = null
+	_room_buttons.clear()
+
+func _connect_to_room(ip: String, port: int):
+	_hide_room_select()
+	_connect_to_host(ip, port)
+
 func _connect_to_host(ip: String, port: int):
 	if _state == "leaving":
 		return
@@ -1064,6 +1137,7 @@ func _connect_to_host(ip: String, port: int):
 	status_layer.visible = true
 	menu_layer.visible = false
 	hud_layer.visible = false
+	_hide_char_select()
 	gameover_layer.visible = false
 	touch_controls.visible = false
 	status_title.text = "CONECTANDO..."
@@ -1078,14 +1152,12 @@ func _on_peer_connected(id: int):
 	if not multiplayer.is_server():
 		return
 	if _state == "waiting":
-		_state = "starting"
+		_state = "char_select"
 		_stop_broadcast()
 		_client_id = id
-		var total = CHAR_NAMES.size()
-		var hc = randi() % total
-		var cc = (hc + 1 + randi() % (total - 1)) % total
-		print("[NET] starting match host_char=", hc, " client_char=", cc)
-		rpc("begin_match", hc, cc, id)
+		_char_selections.clear()
+		print("[NET] peer connected, opening character select")
+		rpc("show_char_select")
 
 func _on_peer_disconnected(id: int):
 	print("[NET] peer_disconnected id=", id)
@@ -1128,6 +1200,7 @@ func _return_to_menu_with_message(title_text: String, body: String):
 
 func _leave_network():
 	_stop_broadcast()
+	_hide_room_select()
 	_stop_discovery()
 	_state = "leaving"
 	_online = false
@@ -1137,13 +1210,55 @@ func _leave_network():
 		peer.close()
 	multiplayer.multiplayer_peer = null
 
+# ---------------------------------------------------------------- XP / UNLOCK
+func _load_xp():
+	var f = FileAccess.open("user://xp.save", FileAccess.READ)
+	if f:
+		var txt = f.get_as_text()
+		f.close()
+		var data = JSON.parse_string(txt)
+		if data is Dictionary:
+			_xp = int(data.get("xp", 0))
+			var ul = data.get("unlocked", [])
+			if ul is Array and ul.size() == CHARACTERS.size():
+				for i in ul.size():
+					_unlocked[i] = bool(ul[i])
+	if DEBUG_UNLOCK_ALL:
+		for i in _unlocked.size():
+			_unlocked[i] = true
+
+func _save_xp():
+	var f = FileAccess.open("user://xp.save", FileAccess.WRITE)
+	if f:
+		var ul = []
+		for u in _unlocked:
+			ul.append(u)
+		f.store_string(JSON.stringify({"xp": _xp, "unlocked": ul}))
+		f.close()
+
+func _add_xp(amount: int):
+	_xp += amount
+	for i in CHARACTERS.size():
+		if not _unlocked[i]:
+			if _xp >= int(CHARACTERS[i].xp_cost):
+				_unlocked[i] = true
+	_save_xp()
+
+func _is_unlocked(idx: int) -> bool:
+	if idx < 0 or idx >= _unlocked.size():
+		return false
+	if DEBUG_UNLOCK_ALL:
+		return true
+	return _unlocked[idx]
+
 # ---------------------------------------------------------------- MAIN LOOP
 func _process(delta):
 	if _host_udp != null:
 		_broadcast_timer -= delta
 		if _broadcast_timer <= 0.0:
 			_broadcast_timer = 0.4
-			var pkt = (DISCOVERY_TAG + ":" + str(PORT)).to_utf8_buffer()
+			var dev = OS.get_model_name() if OS.get_model_name() != "" else OS.get_name()
+			var pkt = (DISCOVERY_TAG + ":" + str(PORT) + ":" + dev).to_utf8_buffer()
 			_host_udp.set_dest_address("255.255.255.255", DISCOVERY_PORT)
 			_host_udp.put_packet(pkt)
 			_host_udp.set_dest_address("127.0.0.1", DISCOVERY_PORT)
@@ -1156,14 +1271,25 @@ func _process(delta):
 			var ip = _discovery_udp.get_packet_ip()
 			var txt = pkt2.get_string_from_utf8()
 			if txt.begins_with(DISCOVERY_TAG + ":"):
-				var port = int(txt.split(":")[1])
-				_stop_discovery()
-				_connect_to_host(ip, port)
+				var parts = txt.split(":")
+				var port = int(parts[1])
+				var dev = parts[2] if parts.size() >= 3 else ip
+				# dedup
+				var exists = false
+				for r in _room_list:
+					if r.ip == ip and r.port == port:
+						exists = true
+						break
+				if not exists:
+					_room_list.append({"ip": ip, "port": port, "name": dev})
 				got = true
-				break
 		if not got and _state == "searching":
 			_search_timer += delta
-			if _search_timer >= 10.0:
+		if _state == "searching" and _search_timer >= 2.5:
+			if _room_list.size() > 0:
+				_stop_discovery()
+				_show_room_select()
+			elif _search_timer >= 10.0:
 				_stop_discovery()
 				_play_sfx("error")
 				_state = "menu"
@@ -1211,6 +1337,9 @@ func _process(delta):
 		var r = _float_rings[i]
 		r.rotation.y += delta * (0.15 + 0.08 * i)
 		r.rotation.x += delta * 0.05 * (1.0 if i % 2 == 0 else -1.0)
+
+	if _offline and _state == "game" and _round_active:
+		_update_ai(delta)
 
 	_update_camera(delta)
 
@@ -1308,6 +1437,57 @@ func _spawn_players():
 	_players[_client_id] = f2
 	_update_hud()
 
+func _spawn_players_offline():
+	_free_players()
+	var f1 = _make_fighter(1, _char_map.get(1, 0), _spawn_pos(1), _spawn_yaw(1), true)
+	_players[1] = f1
+	var f2 = _make_fighter(2, _char_map.get(2, 0), _spawn_pos(2), _spawn_yaw(2), false)
+	_players[2] = f2
+	f2.is_local = false
+	f2.can_control = false
+	_update_hud()
+
+func _update_ai(delta: float):
+	var ai = _players.get(2)
+	var me = _players.get(1)
+	if ai == null or me == null or ai.dead or me.dead:
+		return
+	_ai_timer -= delta
+	var to = me.global_position - ai.global_position
+	to.y = 0.0
+	var dist = to.length()
+	var dir = to.normalized() if dist > 0.05 else Vector3.ZERO
+	# face opponent
+	if dist > 0.05:
+		ai.rotation.y = lerp_angle(ai.rotation.y, atan2(to.x, to.z), 1.0 - exp(-10.0 * delta))
+	# movement: approach if far, back off if too close
+	var move = Vector3.ZERO
+	if dist > 2.6:
+		move = dir * 4.0
+	elif dist < 1.6:
+		move = -dir * 3.0
+	ai.knock_vel = ai.knock_vel.lerp(move, 1.0 - exp(-8.0 * delta))
+	# apply movement manually
+	ai.velocity.x = ai.knock_vel.x
+	ai.velocity.z = ai.knock_vel.z
+	ai.move_and_slide()
+	ai.global_position.y = GROUND_Y
+	# attack logic
+	if _ai_timer <= 0.0 and not ai.attacking and ai.dash_timer <= 0.05:
+		if dist <= 2.5:
+			if randf() < 0.55:
+				ai.try_attack_remote("kick" if randf() < 0.4 else "punch")
+				_ai_timer = 0.6
+			elif ai.energy >= 100.0:
+				ai.try_super_remote()
+				_ai_timer = 1.2
+		else:
+			_ai_timer = 0.2
+	# super
+	if ai.energy >= 100.0 and dist <= 4.0 and _ai_timer <= 0.0:
+		ai.try_super_remote()
+		_ai_timer = 1.4
+
 @rpc("authority", "call_local", "reliable")
 func begin_match(host_char: int, client_char: int, client_peer_id: int):
 	_stop_broadcast()
@@ -1325,6 +1505,7 @@ func begin_match(host_char: int, client_char: int, client_peer_id: int):
 	_next_attack.clear()
 	print("[NET] begin_match local=", _local_peer, " client=", _client_id, " chars=", _char_map)
 	_free_showcase()
+	_hide_char_select()
 	_show_game_ui()
 	_spawn_players()
 	_begin_round(1)
@@ -1373,9 +1554,9 @@ func _update_hud():
 	if me:
 		var c = _player_color(_local_peer)
 		local_bar.fill_color = c
-		local_bar.set_values(me.hp, 100.0)
+		local_bar.set_values(me.hp, 200.0)
 		local_energy.set_values(me.energy, 100.0)
-		local_name.text = "VOCÊ  •  " + CHAR_NAMES[_char_map.get(_local_peer, 0)]
+		local_name.text = "VOCÊ  •  " + CHARACTERS[_char_map.get(_local_peer, 0) % CHARACTERS.size()].name
 		local_name.add_theme_color_override("font_color", c)
 		local_score.text = "%d / %d" % [_scores.get(_local_peer, 0), WIN_SCORE]
 		var ready = me.energy >= 100.0 and _round_active and not me.dead
@@ -1385,9 +1566,9 @@ func _update_hud():
 	if opp:
 		var oc = _player_color(other_id)
 		opp_bar.fill_color = oc
-		opp_bar.set_values(opp.hp, 100.0)
+		opp_bar.set_values(opp.hp, 200.0)
 		opp_energy.set_values(opp.energy, 100.0)
-		opp_name.text = "RIVAL  •  " + CHAR_NAMES[_char_map.get(other_id, 0)]
+		opp_name.text = "RIVAL  •  " + CHARACTERS[_char_map.get(other_id, 0) % CHARACTERS.size()].name
 		opp_name.add_theme_color_override("font_color", oc)
 		opp_score.text = "%d / %d" % [_scores.get(other_id, 0), WIN_SCORE]
 
@@ -1421,6 +1602,9 @@ func _show_combo(combo: int):
 
 # ---------------------------------------------------------------- COMBAT
 func local_attack(peer_id: int, kind: String, yaw: float):
+	if _offline:
+		_host_handle_attack(peer_id, kind, yaw)
+		return
 	if not _online:
 		return
 	if multiplayer.is_server():
@@ -1429,6 +1613,9 @@ func local_attack(peer_id: int, kind: String, yaw: float):
 		rpc_id(1, "request_attack", kind, yaw)
 
 func local_super(peer_id: int, yaw: float):
+	if _offline:
+		_host_handle_super(peer_id, yaw)
+		return
 	if not _online:
 		return
 	if multiplayer.is_server():
@@ -1485,14 +1672,15 @@ func _host_handle_super(peer_id: int, yaw: float):
 	var now = Time.get_ticks_msec() / 1000.0
 	if now < _next_attack.get(peer_id, 0.0):
 		return
+	var char_info = CHARACTERS[attacker.char_idx % CHARACTERS.size()]
 	_next_attack[peer_id] = now + 1.0
 	attacker.rotation.y = yaw
 	attacker.energy = 0.0
 	rpc("play_super", peer_id, yaw)
 	var to = victim.global_position - attacker.global_position
 	var dist = Vector2(to.x, to.z).length()
-	if dist <= 4.2:
-		_host_apply_hit(peer_id, victim_id, 34.0, 7.5, "super", yaw)
+	if dist <= float(char_info.range):
+		_host_apply_hit(peer_id, victim_id, float(char_info.damage), float(char_info.knock), "super", yaw)
 
 func _host_apply_hit(attacker_id: int, victim_id: int, base_dmg: float, knock: float, kind: String, yaw: float):
 	var attacker = _players.get(attacker_id)
@@ -1506,7 +1694,7 @@ func _host_apply_hit(attacker_id: int, victim_id: int, base_dmg: float, knock: f
 		_combo[attacker_id] = 1
 	_combo_time[attacker_id] = now
 	var combo = int(_combo[attacker_id])
-	var dmg = base_dmg * (1.0 + 0.12 * float(mini(combo - 1, 6)))
+	var dmg = base_dmg * (1.0 + 0.05 * float(mini(combo - 1, 3)))
 	var dir = victim.global_position - attacker.global_position
 	dir.y = 0.0
 	if dir.length() < 0.01:
@@ -1528,7 +1716,7 @@ func apply_hit(attacker_id: int, victim_id: int, dmg: float, dir: Vector3, knock
 	victim.energy = minf(100.0, victim.energy + 8.0)
 	victim.on_hit(dmg, dir, knock, is_super, kind)
 	var hit_pos = victim.global_position + Vector3(0, 1.15, 0)
-	_spawn_burst(hit_pos, Color(1.0, 0.88, 0.38), 44 if is_super else 18, 9.0 if is_super else 4.5, 0.14 if is_super else 0.085)
+	_spawn_burst(hit_pos, Color(1.0, 0.88, 0.38), 30 if is_super else 12, 9.0 if is_super else 4.5, 0.14 if is_super else 0.085)
 	_spawn_shockwave(victim.global_position + Vector3(0, 0.12, 0), Color(1.0, 0.82, 0.40), 4.2 if is_super else 1.7, 0.45 if is_super else 0.22)
 	_flash_light(hit_pos, Color(1.0, 0.75, 0.30), 5.0 if is_super else 2.4, 0.28 if is_super else 0.16)
 	_spawn_damage_number(victim.global_position + Vector3(0, 2.0, 0), int(round(dmg)), is_super)
@@ -1539,7 +1727,17 @@ func apply_hit(attacker_id: int, victim_id: int, dmg: float, dir: Vector3, knock
 		_play_sfx("kick", -1.0, randf_range(0.92, 1.08))
 		_play_sfx("punch", -4.0, randf_range(0.90, 1.10))
 	else:
-		_play_sfx("punch", -2.0, randf_range(0.92, 1.10))
+		var w = ""
+		if attacker:
+			w = CHARACTERS[attacker.char_idx % CHARACTERS.size()].weapon
+		if w == "Katana" or w == "Kunai":
+			_play_sfx("whoosh", -2.0, randf_range(1.4, 1.7))
+		elif w == "Correntes":
+			_play_sfx("whoosh", -3.0, randf_range(0.6, 0.8))
+		elif w == "Blaster":
+			_play_sfx("blast", -6.0, randf_range(1.1, 1.3))
+		else:
+			_play_sfx("punch", -2.0, randf_range(0.92, 1.10))
 		if combo >= 2:
 			_play_sfx("punch_combo", -6.0, randf_range(0.95, 1.10))
 	if attacker_id == _local_peer:
@@ -1591,7 +1789,10 @@ func _host_round_over(winner_id: int):
 	_match_over = over
 	var scores_copy = _scores.duplicate()
 	print("[KO] winner=", winner_id, " scores=", scores_copy, " match_over=", over)
-	rpc("round_over", winner_id, scores_copy, over)
+	if _offline:
+		round_over(winner_id, scores_copy, over)
+	else:
+		rpc("round_over", winner_id, scores_copy, over)
 
 @rpc("authority", "call_local", "reliable")
 func round_over(winner_id: int, scores: Dictionary, match_over: bool):
@@ -1606,6 +1807,10 @@ func round_over(winner_id: int, scores: Dictionary, match_over: bool):
 	var local_won = winner_id == _local_peer
 	_update_hud()
 	if match_over:
+		if local_won:
+			_add_xp(120)
+		else:
+			_add_xp(40)
 		_announce("VITÓRIA!" if local_won else "DERROTA", Color(1.0, 0.88, 0.30) if local_won else Color(1.0, 0.35, 0.45), 1.2)
 		_play_sfx("victory" if local_won else "gameover", -2.0)
 		_play_sfx("cheer", -8.0)
@@ -1622,11 +1827,14 @@ func round_over(winner_id: int, scores: Dictionary, match_over: bool):
 		_cam_zoom = -6.5
 		print("[ROUND_OVER] ko local=", _local_peer, " winner=", winner_id)
 		var token = _round_token
-		if multiplayer.is_server():
+		if _offline or multiplayer.is_server():
 			await get_tree().create_timer(2.4).timeout
 			if token != _round_token or _state != "game" or _match_over:
 				return
-			rpc("reset_round", _round + 1)
+			if _offline:
+				reset_round(_round + 1)
+			else:
+				rpc("reset_round", _round + 1)
 
 @rpc("authority", "call_local", "reliable")
 func reset_round(round_num: int):
@@ -1646,8 +1854,13 @@ func _host_rematch():
 	_scores = {1: 0, _client_id: 0}
 	_round = 1
 	_round_token += 1
-	if _online:
-		rpc("reset_match")
+	_char_selections.clear()
+	if _offline:
+		_state = "char_select"
+		_show_char_select()
+	elif _online:
+		_state = "char_select"
+		rpc("show_char_select")
 	else:
 		_begin_round(1)
 
@@ -1667,6 +1880,194 @@ func net_state(peer_id: int, pos: Vector3, yaw: float, anim_state: int):
 	var p = _players.get(peer_id)
 	if p and not p.is_local:
 		p.set_remote_state(pos, yaw, anim_state)
+
+# ---------------------------------------------------------------- CHARACTER SELECT
+func _build_char_select():
+	char_select_layer = Control.new()
+	_full_rect(char_select_layer)
+	char_select_layer.mouse_filter = Control.MOUSE_FILTER_STOP
+	char_select_layer.visible = false
+	ui_root.add_child(char_select_layer)
+
+	var dim = ColorRect.new()
+	_full_rect(dim)
+	dim.color = Color(0.0, 0.0, 0.02, 0.78)
+	dim.mouse_filter = Control.MOUSE_FILTER_STOP
+	char_select_layer.add_child(dim)
+
+	var center = CenterContainer.new()
+	_full_rect(center)
+	char_select_layer.add_child(center)
+
+	var panel = PanelContainer.new()
+	panel.add_theme_stylebox_override("panel", _make_panel_style(Color(0.08, 0.80, 1.0), 0.94))
+	center.add_child(panel)
+
+	var margin = MarginContainer.new()
+	margin.add_theme_constant_override("margin_left", 28)
+	margin.add_theme_constant_override("margin_right", 28)
+	margin.add_theme_constant_override("margin_top", 24)
+	margin.add_theme_constant_override("margin_bottom", 22)
+	panel.add_child(margin)
+
+	var vbox = VBoxContainer.new()
+	vbox.add_theme_constant_override("separation", 16)
+	vbox.alignment = BoxContainer.ALIGNMENT_CENTER
+	margin.add_child(vbox)
+
+	var title = _make_label("ESCOLHA SEU LUTADOR", 46, Color(0.55, 0.95, 1.0))
+	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	title.add_theme_constant_override("outline_size", 10)
+	vbox.add_child(title)
+
+	var hbox = HBoxContainer.new()
+	hbox.add_theme_constant_override("separation", 12)
+	hbox.alignment = BoxContainer.ALIGNMENT_CENTER
+	vbox.add_child(hbox)
+
+	char_buttons.clear()
+	for i in CHARACTERS.size():
+		var c = CHARACTERS[i]
+		var b = Button.new()
+		b.text = c.name + "\n" + c.weapon + "\n" + c.super
+		_style_button(b, c.color, 16)
+		b.custom_minimum_size = Vector2(210, 150)
+		if ResourceLoader.exists(c.icon):
+			var tex = load(c.icon)
+			if tex:
+				b.icon = tex
+				b.expand_icon = true
+				b.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		b.pressed.connect(_on_char_button_pressed.bind(i))
+		char_buttons.append(b)
+		hbox.add_child(b)
+
+	char_info_label = _make_label("Toque em um lutador e confirme.", 22, Color(0.90, 0.93, 1.0))
+	char_info_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	char_info_label.custom_minimum_size = Vector2(1080, 0)
+	vbox.add_child(char_info_label)
+
+	char_wait_label = _make_label("", 20, Color(0.78, 0.86, 0.98))
+	char_wait_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	vbox.add_child(char_wait_label)
+
+	char_confirm_btn = Button.new()
+	char_confirm_btn.text = "CONFIRMAR"
+	_style_button(char_confirm_btn, Color(0.05, 0.85, 1.0), 30)
+	char_confirm_btn.custom_minimum_size = Vector2(420, 74)
+	char_confirm_btn.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	char_confirm_btn.disabled = true
+	char_confirm_btn.pressed.connect(_confirm_char_selection)
+	vbox.add_child(char_confirm_btn)
+
+func _show_char_select():
+	_selected_char_idx = -1
+	char_wait_label.text = ""
+	if char_confirm_btn:
+		char_confirm_btn.disabled = true
+	for i in char_buttons.size():
+		var b = char_buttons[i]
+		var unlocked = _is_unlocked(i)
+		b.disabled = not unlocked
+		if unlocked:
+			b.modulate = Color(0.72, 0.72, 0.72, 1.0)
+		else:
+			b.modulate = Color(0.35, 0.35, 0.35, 0.6)
+			b.text = CHARACTERS[i].name + "\nBLOQUEADO\n" + str(CHARACTERS[i].xp_cost) + " XP"
+	if char_info_label:
+		char_info_label.text = "Toque em um lutador e confirme. XP: %d" % _xp
+	if char_select_layer:
+		char_select_layer.visible = true
+	menu_layer.visible = false
+	status_layer.visible = false
+	hud_layer.visible = false
+	gameover_layer.visible = false
+
+func _hide_char_select():
+	if char_select_layer:
+		char_select_layer.visible = false
+
+func _on_char_button_pressed(idx: int):
+	if _state != "char_select":
+		return
+	if not _is_unlocked(idx):
+		_play_sfx("error")
+		return
+	_selected_char_idx = idx
+	var c = CHARACTERS[idx % CHARACTERS.size()]
+	if char_info_label:
+		char_info_label.text = "%s  •  %s  •  Arma: %s  •  Super: %s" % [c.name, c.gender, c.weapon, c.super]
+	if char_confirm_btn:
+		char_confirm_btn.disabled = false
+	for i in char_buttons.size():
+		char_buttons[i].modulate = Color.WHITE if i == idx else Color(0.55, 0.55, 0.55, 1.0)
+	_play_sfx("select", -16.0)
+
+func _confirm_char_selection():
+	if _state != "char_select" or _selected_char_idx < 0:
+		return
+	_play_sfx("confirm", -6.0)
+	if char_confirm_btn:
+		char_confirm_btn.disabled = true
+	for b in char_buttons:
+		b.disabled = true
+	if char_wait_label:
+		char_wait_label.text = "Aguardando oponente..."
+	if _offline:
+		_char_map = {1: _selected_char_idx, 2: randi() % CHARACTERS.size()}
+		# ensure opponent unlocked
+		var opp_idx = _char_map[2]
+		if not _is_unlocked(opp_idx):
+			opp_idx = 0
+			_char_map[2] = opp_idx
+		_scores = {1: 0, 2: 0}
+		_round = 1
+		_match_over = false
+		_round_active = false
+		_combo.clear()
+		_combo_time.clear()
+		_next_attack.clear()
+		_local_peer = 1
+		_client_id = 2
+		_free_showcase()
+		_hide_char_select()
+		_show_game_ui()
+		_spawn_players_offline()
+		_begin_round(1)
+		return
+	if multiplayer.is_server():
+		_char_selections[1] = _selected_char_idx
+		_check_char_selections()
+	else:
+		rpc_id(1, "submit_char", _selected_char_idx)
+
+func _check_char_selections():
+	if not multiplayer.is_server():
+		return
+	if not _char_selections.has(1):
+		return
+	if not _char_selections.has(_client_id):
+		return
+	var hc = int(_char_selections[1])
+	var cc = int(_char_selections[_client_id])
+	_char_selections.clear()
+	rpc("begin_match", hc, cc, _client_id)
+
+@rpc("authority", "call_local", "reliable")
+func show_char_select():
+	_state = "char_select"
+	_char_selections.clear()
+	_show_char_select()
+
+@rpc("any_peer", "call_remote", "reliable")
+func submit_char(idx: int):
+	if not multiplayer.is_server():
+		return
+	var sender = multiplayer.get_remote_sender_id()
+	if sender == 0:
+		sender = 1
+	_char_selections[sender] = idx
+	_check_char_selections()
 
 # ---------------------------------------------------------------- VFX
 func _spawn_burst(pos: Vector3, color: Color, amount: int, speed: float, size: float):
@@ -1708,7 +2109,7 @@ func _spawn_shockwave(pos: Vector3, color: Color, max_radius: float, duration: f
 	var tm = TorusMesh.new()
 	tm.inner_radius = 0.78
 	tm.outer_radius = 1.0
-	tm.rings = 48
+	tm.rings = 32
 	tm.ring_segments = 8
 	mi.mesh = tm
 	var mat = StandardMaterial3D.new()
@@ -1730,12 +2131,12 @@ func _spawn_shockwave(pos: Vector3, color: Color, max_radius: float, duration: f
 func _spawn_super_vfx(pos: Vector3, color: Color):
 	_spawn_shockwave(pos + Vector3(0, 0.12, 0), color, 5.6, 0.55)
 	_spawn_shockwave(pos + Vector3(0, 0.14, 0), Color(1.0, 0.92, 0.45), 4.2, 0.38)
-	_spawn_burst(pos + Vector3(0, 1.1, 0), color, 70, 11.0, 0.16)
-	_spawn_burst(pos + Vector3(0, 1.1, 0), Color(1.0, 0.95, 0.60), 40, 7.0, 0.12)
+	_spawn_burst(pos + Vector3(0, 1.1, 0), color, 42, 11.0, 0.16)
+	_spawn_burst(pos + Vector3(0, 1.1, 0), Color(1.0, 0.95, 0.60), 24, 7.0, 0.12)
 	_flash_light(pos + Vector3(0, 1.6, 0), Color(1.0, 0.85, 0.40), 8.0, 0.5)
 
 func spawn_dash_vfx(pos: Vector3, color: Color):
-	_spawn_burst(pos + Vector3(0, 0.35, 0), color, 14, 2.5, 0.06)
+	_spawn_burst(pos + Vector3(0, 0.35, 0), color, 8, 2.5, 0.06)
 
 func _spawn_damage_number(pos: Vector3, amount: int, is_super: bool):
 	var lbl = Label3D.new()
@@ -1808,7 +2209,7 @@ func _start_demo():
 func _demo_fx():
 	var p2 = _players.get(2)
 	if p2:
-		_spawn_burst(p2.global_position + Vector3(0, 1.15, 0), Color(1.0, 0.88, 0.38), 28, 5.0, 0.10)
+		_spawn_burst(p2.global_position + Vector3(0, 1.15, 0), Color(1.0, 0.88, 0.38), 18, 5.0, 0.10)
 		_spawn_shockwave(p2.global_position + Vector3(0, 0.12, 0), Color(1.0, 0.82, 0.40), 2.0, 0.3)
 		_spawn_damage_number(p2.global_position + Vector3(0, 2.0, 0), 27, true)
 		_flash_screen(Color(1.0, 0.85, 0.5, 0.18))

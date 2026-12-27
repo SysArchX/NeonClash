@@ -6,7 +6,7 @@ const ARENA_RADIUS := 3.05
 const SPEED := 4.7
 const ACCEL := 34.0
 const FRICTION := 30.0
-const MAX_HP := 100.0
+const MAX_HP := 200.0
 
 const CHAR_FILES := [
 	"res://assets/chars/samurai.glb",
@@ -113,8 +113,8 @@ func _build_aura():
 	var torus = TorusMesh.new()
 	torus.inner_radius = 0.50
 	torus.outer_radius = 0.57
-	torus.rings = 32
-	torus.ring_segments = 8
+	torus.rings = 16
+	torus.ring_segments = 6
 	aura_ring.mesh = torus
 	aura_ring.material_override = m
 	aura_ring.position.y = 0.05
@@ -129,7 +129,7 @@ func _build_aura():
 	add_child(aura_light)
 
 	aura_particles = CPUParticles3D.new()
-	aura_particles.amount = 22
+	aura_particles.amount = 12
 	aura_particles.lifetime = 1.3
 	aura_particles.preprocess = 1.0
 	aura_particles.emission_shape = CPUParticles3D.EMISSION_SHAPE_SPHERE
@@ -243,6 +243,28 @@ func _unhandled_input(event):
 				try_dash()
 			KEY_L, KEY_O:
 				try_super()
+
+func try_attack_remote(kind: String):
+	if dead or attacking or dash_timer > 0.05:
+		return
+	if not ACTION_ANIMS.has(kind):
+		return
+	_face_opponent_now()
+	attacking = true
+	attack_timer = ACTION_ANIMS[kind].lock
+	_current_anim = ""
+	play_action_anim(kind)
+	if main:
+		main.local_attack(peer_id, kind, rotation.y)
+
+func try_super_remote():
+	if dead or attacking or dash_timer > 0.05:
+		return
+	if energy < 100.0:
+		return
+	_face_opponent_now()
+	if main:
+		main.local_super(peer_id, rotation.y)
 
 func try_attack(kind: String):
 	if not is_local or not can_control or dead or attacking or dash_timer > 0.05:
