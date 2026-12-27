@@ -8,6 +8,8 @@ const SPEED := 4.7
 const ACCEL := 34.0
 const FRICTION := 30.0
 const MAX_HP := 200.0
+const GRAVITY := 22.0
+const JUMP_V := 8.4
 
 const CHAR_FILES := [
 	"res://assets/chars/samurai.glb",
@@ -27,6 +29,7 @@ const ACTION_ANIMS := {
 	"punch": {"clip": "punch-cross", "speed": 2.25, "lock": 0.50},
 	"kick": {"clip": "kick-roundhouse", "speed": 1.85, "lock": 0.68},
 	"super": {"clip": "kick-roundhouse", "speed": 1.55, "lock": 0.88},
+	"ranged": {"clip": "punch-cross", "speed": 1.55, "lock": 0.52},
 }
 
 var main: Node
@@ -43,6 +46,9 @@ var attack_timer := 0.0
 var dash_timer := 0.0
 var dash_dir := Vector3.ZERO
 var knock_vel := Vector3.ZERO
+var vel_y := 0.0
+var on_ground := true
+var super_lock := false
 var target_pos := Vector3.ZERO
 var target_yaw := 0.0
 var remote_anim_state := 0
@@ -181,15 +187,30 @@ func play_action_anim(kind: String):
 	var info = ACTION_ANIMS.get(kind)
 	if info == null:
 		return
+	super_lock = kind == "super"
 	_current_anim = info.clip
 	anim.play(info.clip, 0.07, info.speed)
 	attacking = true
 	attack_timer = maxf(attack_timer, info.lock)
 
+func try_jump():
+	if not is_local or not can_control or dead or not on_ground:
+		return
+	if attacking and not super_lock:
+		return
+	vel_y = JUMP_V
+	on_ground = false
+	if anim and anim.has_animation("jump-2"):
+		_current_anim = "jump-2"
+		anim.play("jump-2", 0.07, 1.15)
+	if main:
+		main._play_sfx("dash", -10.0, 1.25)
+	_send_state()
+
 func set_remote_state(pos: Vector3, yaw: float, anim_state: int):
 	if target_pos.distance_to(pos) > 4.0:
-		global_position = Vector3(pos.x, GROUND_Y, 0.0)
-	target_pos = Vector3(pos.x, GROUND_Y, 0.0)
+		global_position = Vector3(pos.x, maxf(pos.y, GROUND_Y), 0.0)
+	target_pos = Vector3(pos.x, maxf(pos.y, GROUND_Y), 0.0)
 	target_yaw = yaw
 	remote_anim_state = anim_state
 
@@ -233,14 +254,18 @@ func _unhandled_input(event):
 		return
 	if event is InputEventKey and event.pressed and not event.echo:
 		match event.keycode:
-			KEY_J, KEY_U:
+			KEY_J:
 				try_attack("punch")
 			KEY_K, KEY_I:
 				try_attack("kick")
+			KEY_U, KEY_E:
+				try_attack("ranged")
 			KEY_SPACE, KEY_SHIFT:
 				try_dash()
 			KEY_L, KEY_O:
 				try_super()
+			KEY_W, KEY_UP:
+				try_jump()
 
 func try_attack_remote(kind: String):
 	if dead or attacking or dash_timer > 0.05:
@@ -279,7 +304,9 @@ func try_attack(kind: String):
 		main.local_attack(peer_id, kind, rotation.y)
 
 func try_dash():
-	if not is_local or not can_control or dead or attacking or dash_timer > 0.05:
+	if not is_local or not can_control or dead or dash_timer > 0.05:
+		return
+	if attacking and not super_lock:
 		return
 	var v = _get_move_input()
 	var dir = Vector3.ZERO
@@ -371,6 +398,9 @@ func reset(pos: Vector3, yaw: float):
 	knock_vel = Vector3.ZERO
 	_flash_timer = 0.0
 	can_control = false
+	vel_y = 0.0
+	on_ground = true
+	super_lock = false
 	if model_mesh:
 		model_mesh.material_overlay = null
 	if pivot:
@@ -410,9 +440,23 @@ func _send_state_throttled(delta: float):
 		_state_timer = 1.0 / 30.0
 		_send_state()
 
+func _apply_gravity(delta: float):
+	if global_position.y > GROUND_Y + 0.001 or vel_y > 0.0:
+		vel_y -= GRAVITY * delta
+		global_position.y += vel_y * delta
+		if global_position.y <= GROUND_Y:
+			global_position.y = GROUND_Y
+			vel_y = 0.0
+			on_ground = true
+	else:
+		global_position.y = GROUND_Y
+		vel_y = 0.0
+		on_ground = true
+
 func _clamp_position():
 	global_position.x = clampf(global_position.x, -ARENA_HALF, ARENA_HALF)
 	global_position.z = 0.0
+	global_position.y = maxf(global_position.y, GROUND_Y)
 
 func _update_locomotion_anim():
 	var sp = Vector2(velocity.x, velocity.z).length()
@@ -465,8 +509,8 @@ func _process(delta):
 			global_position += knock_vel * delta
 			knock_vel = knock_vel.move_toward(Vector3.ZERO, 30.0 * delta)
 		global_position += velocity * delta
+		_apply_gravity(delta)
 		_clamp_position()
-		global_position.y = GROUND_Y
 		_update_locomotion_anim()
 		_send_state_throttled(delta)
 		return
@@ -475,7 +519,7 @@ func _process(delta):
 	var dir = Vector3(move.x, 0, 0)
 	if dash_timer > 0.0:
 		velocity = velocity.move_toward(dash_dir * 13.5, 140.0 * delta)
-	elif attack_timer > 0.0:
+	elif attack_timer > 0.0 and not super_lock:
 		velocity = velocity.move_toward(Vector3.ZERO, 80.0 * delta)
 	elif dir.length() > 0.08:
 		dir = dir.normalized()
@@ -490,13 +534,13 @@ func _process(delta):
 		knock_vel = knock_vel.move_toward(Vector3.ZERO, 30.0 * delta)
 
 	global_position += velocity * delta
+	_apply_gravity(delta)
 	_clamp_position()
-	global_position.y = GROUND_Y
 
 	if attack_timer <= 0.0 and dash_timer <= 0.0 and dir.length() <= 0.08 and velocity.length() < 0.6:
 		_face_opponent_slow(delta)
 
-	if attack_timer <= 0.0 and dash_timer <= 0.0:
+	if attack_timer <= 0.0 and dash_timer <= 0.0 and on_ground:
 		_update_locomotion_anim()
 
 	_send_state_throttled(delta)

@@ -25,6 +25,7 @@ var COLORS := {
 const ATTACKS := {
 	"punch": {"lock": 0.42, "cooldown": 0.46, "range": 2.05, "dot": 0.28, "damage": 6.0, "knock": 2.6},
 	"kick": {"lock": 0.60, "cooldown": 0.64, "range": 2.45, "dot": 0.16, "damage": 10.0, "knock": 4.2},
+	"ranged": {"lock": 0.52, "cooldown": 1.15, "range": 9.5, "dot": 0.10, "damage": 8.0, "knock": 3.4},
 }
 
 const SFX_FILES := {
@@ -99,6 +100,7 @@ var _online := false
 var _offline := false
 var _demo := false
 var _ai_timer := 0.0
+var _ai_strafe := 0.0
 var _xp := 0
 var _unlocked := [true, false, false, false, false]
 var _selected_room := ""
@@ -562,7 +564,7 @@ func _build_ui():
 	if _is_touch_device():
 		menu_hint.text = "Use o joystick e os botões na tela para lutar."
 	else:
-		menu_hint.text = "WASD mover  •  J soco  •  K chute  •  ESPAÇO dash  •  L super"
+		menu_hint.text = "A/D mover  •  W pular  •  J soco  •  K chute  •  U à distância  •  ESPAÇO dash  •  L super"
 	menu_layer.add_child(menu_hint)
 
 	var credits = _make_label("Assets CC0 / OFL  •  veja CREDITS.md", 14, Color(0.8, 0.85, 1.0, 0.48))
@@ -959,6 +961,10 @@ func _on_touch_action(action: String):
 			p.try_dash()
 		"super":
 			p.try_super()
+		"jump":
+			p.try_jump()
+		"ranged":
+			p.try_attack("ranged")
 
 # ---------------------------------------------------------------- NETWORK
 func _connect_network():
@@ -1346,13 +1352,11 @@ func _process(delta):
 func _update_camera(delta):
 	if _cam_mode != "game" or _state != "game" or _players.is_empty():
 		_menu_t += delta
-		var ang = sin(_menu_t * 0.22) * 0.55
-		var r = 14.5
-		var base_x = 3.4
-		var target = Vector3(base_x + sin(ang) * r, 7.2 + sin(_menu_t * 0.37) * 0.35, cos(ang) * r)
+		var sway = sin(_menu_t * 0.22) * 0.6
+		var target = Vector3(sway, 2.8 + sin(_menu_t * 0.37) * 0.15, 9.2)
 		camera.position = camera.position.lerp(target, 1.0 - exp(-2.0 * delta))
-		camera.look_at(Vector3(base_x - 0.4, 1.9, 0), Vector3.UP)
-		camera.fov = lerp(camera.fov, 56.0, 1.0 - exp(-3.0 * delta))
+		camera.look_at(Vector3(0, 1.5, 0), Vector3.UP)
+		camera.fov = lerp(camera.fov, 44.0, 1.0 - exp(-3.0 * delta))
 		camera.h_offset = 0.0
 		camera.v_offset = 0.0
 		_cam_shake = 0.0
@@ -1362,10 +1366,10 @@ func _update_camera(delta):
 	if p1 == null or p2 == null:
 		return
 	var mid = (p1.global_position + p2.global_position) * 0.5
-	var target_pos = Vector3(mid.x, 2.6, 9.5)
+	var target_pos = Vector3(mid.x, 2.5, 8.6)
 	camera.position = camera.position.lerp(target_pos, 1.0 - exp(-5.0 * delta))
-	camera.look_at(Vector3(mid.x, 1.4, 0), Vector3.UP)
-	camera.fov = lerp(camera.fov, 46.0, 1.0 - exp(-5.0 * delta))
+	camera.look_at(Vector3(mid.x, 1.5, 0), Vector3.UP)
+	camera.fov = lerp(camera.fov, 42.0, 1.0 - exp(-5.0 * delta))
 	if _cam_shake > 0.01:
 		camera.h_offset = randf_range(-1.0, 1.0) * _cam_shake * 0.10
 		camera.v_offset = randf_range(-1.0, 1.0) * _cam_shake * 0.10
@@ -1454,38 +1458,43 @@ func _update_ai(delta: float):
 	to.y = 0.0
 	to.z = 0.0
 	var dist = absf(to.x)
-	var dir = Vector3(signf(to.x), 0, 0) if dist > 0.05 else Vector3.ZERO
+	var dir = signf(to.x) if dist > 0.05 else 0.0
 	# face opponent
 	if dist > 0.05:
-		ai.rotation.y = lerp_angle(ai.rotation.y, atan2(to.x, 0.0), 1.0 - exp(-6.0 * delta))
-	# movement: approach if far, back off if too close (slower than before)
-	var move = Vector3.ZERO
-	if dist > 2.4:
-		move = dir * 2.2
-	elif dist < 1.3:
-		move = -dir * 1.6
-	ai.knock_vel = ai.knock_vel.lerp(move, 1.0 - exp(-5.0 * delta))
-	# apply movement manually
-	ai.velocity.x = ai.knock_vel.x
-	ai.velocity.z = 0.0
-	ai.move_and_slide()
-	ai.global_position.y = GROUND_Y
-	ai.global_position.z = 0.0
-	# attack logic (less aggressive)
+		ai.rotation.y = lerp_angle(ai.rotation.y, atan2(to.x, 0.0), 1.0 - exp(-9.0 * delta))
+	# movement: keep a fighting distance, sometimes close in or step back
+	var desired_x = ai.global_position.x
+	if not ai.attacking and ai.dash_timer <= 0.05:
+		if dist > 2.6:
+			desired_x = ai.global_position.x + dir * 4.2 * delta
+		elif dist < 1.25:
+			desired_x = ai.global_position.x - dir * 3.0 * delta
+		elif randf() < 0.02:
+			_ai_strafe = -_ai_strafe if _ai_strafe != 0.0 else dir
+		if _ai_strafe != 0.0 and dist < 2.6 and dist > 1.25:
+			desired_x = ai.global_position.x + _ai_strafe * 2.0 * delta
+	desired_x = clampf(desired_x, -4.4, 4.4)
+	ai.target_pos = Vector3(desired_x, GROUND_Y, 0.0)
+	# attack logic: good pressure, but with real cooldown (no spam)
 	if _ai_timer <= 0.0 and not ai.attacking and ai.dash_timer <= 0.05:
-		if dist <= 2.2:
-			if randf() < 0.32:
-				ai.try_attack_remote("punch" if randf() < 0.6 else "kick")
-				_ai_timer = 1.1
-			elif ai.energy >= 100.0 and randf() < 0.25:
+		if dist <= 2.4:
+			var r = randf()
+			if r < 0.55:
+				ai.try_attack_remote("kick" if randf() < 0.45 else "punch")
+				_ai_timer = randf_range(0.75, 1.25)
+			elif ai.energy >= 100.0 and r < 0.75:
 				ai.try_super_remote()
-				_ai_timer = 2.0
+				_ai_timer = randf_range(1.4, 2.0)
+			else:
+				_ai_timer = randf_range(0.35, 0.65)
+		elif dist > 4.2 and dist <= 8.5 and randf() < 0.035:
+			ai.try_attack_remote("ranged")
+			_ai_timer = randf_range(1.0, 1.6)
+		elif ai.energy >= 100.0 and dist <= 3.2 and randf() < 0.02:
+			ai.try_super_remote()
+			_ai_timer = randf_range(1.4, 2.0)
 		else:
-			_ai_timer = 0.35
-	# super rarely
-	if ai.energy >= 100.0 and dist <= 3.0 and _ai_timer <= 0.0 and randf() < 0.15:
-		ai.try_super_remote()
-		_ai_timer = 2.4
+			_ai_timer = 0.15
 
 @rpc("authority", "call_local", "reliable")
 func begin_match(host_char: int, client_char: int, client_peer_id: int):
@@ -1518,6 +1527,8 @@ func _begin_round(n: int):
 	_combo.clear()
 	_combo_time.clear()
 	_next_attack.clear()
+	_ai_timer = 0.0
+	_ai_strafe = 0.0
 	_hide_gameover()
 	for id in _players.keys():
 		var p = _players[id]
@@ -1560,7 +1571,7 @@ func _update_hud():
 		local_score.text = "%d / %d" % [_scores.get(_local_peer, 0), WIN_SCORE]
 		var ready = me.energy >= 100.0 and _round_active and not me.dead
 		super_hint.visible = ready
-		super_hint.text = "SUPER PRONTO! TOQUE EM SUPER" if _is_touch_device() else "SUPER PRONTO! PRESSIONE L"
+		super_hint.text = "SUPER PRONTO! TOQUE NO ÍCONE LARANJA" if _is_touch_device() else "SUPER PRONTO! PRESSIONE L"
 		touch_controls.set_super_ready(me.energy >= 100.0)
 	if opp:
 		var oc = _player_color(other_id)
@@ -1650,10 +1661,15 @@ func _host_handle_attack(peer_id: int, kind: String, yaw: float):
 		return
 	_next_attack[peer_id] = now + info.cooldown
 	attacker.rotation.y = yaw
-	rpc("play_action", peer_id, kind, yaw)
+	if kind == "ranged":
+		rpc("play_ranged", peer_id, victim_id, yaw)
+	else:
+		rpc("play_action", peer_id, kind, yaw)
 	var to = victim.global_position - attacker.global_position
-	var dist = Vector2(to.x, to.z).length()
-	var fwd = Vector3(sin(yaw), 0.0, cos(yaw))
+	to.y = 0.0
+	to.z = 0.0
+	var dist = absf(to.x)
+	var fwd = Vector3(sin(yaw), 0.0, 0.0)
 	var dot = to.normalized().dot(fwd) if dist > 0.001 else 1.0
 	if dist <= info.range and dot >= info.dot:
 		_host_apply_hit(peer_id, victim_id, info.damage, info.knock, kind, yaw)
@@ -1759,7 +1775,22 @@ func play_action(peer_id: int, kind: String, yaw: float):
 		return
 	p.rotation.y = yaw
 	p.play_action_anim(kind)
-	_play_sfx("whoosh", -15.0, randf_range(0.9, 1.1))
+	if kind == "ranged":
+		_play_sfx("whoosh", -8.0, randf_range(1.3, 1.6))
+	else:
+		_play_sfx("whoosh", -15.0, randf_range(0.9, 1.1))
+
+@rpc("authority", "call_local", "reliable")
+func play_ranged(peer_id: int, victim_id: int, yaw: float):
+	var p = _players.get(peer_id)
+	if p == null:
+		return
+	p.rotation.y = yaw
+	p.play_action_anim("ranged")
+	var v = _players.get(victim_id)
+	var target = v.global_position + Vector3(0, 1.15, 0) if v else p.global_position + Vector3(sin(yaw) * 6.0, 1.15, 0)
+	_spawn_projectile(p.global_position + Vector3(0, 1.15, 0), target, p.color)
+	_play_sfx("blast", -8.0, randf_range(1.15, 1.35))
 
 @rpc("authority", "call_local", "reliable")
 func play_super(peer_id: int, yaw: float):
@@ -2136,6 +2167,42 @@ func _spawn_super_vfx(pos: Vector3, color: Color):
 
 func spawn_dash_vfx(pos: Vector3, color: Color):
 	_spawn_burst(pos + Vector3(0, 0.35, 0), color, 8, 2.5, 0.06)
+
+func _spawn_projectile(from: Vector3, to: Vector3, color: Color):
+	var mi = MeshInstance3D.new()
+	var sm = SphereMesh.new()
+	sm.radius = 0.16
+	sm.height = 0.32
+	sm.radial_segments = 12
+	sm.rings = 6
+	mi.mesh = sm
+	var mat = StandardMaterial3D.new()
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.albedo_color = color
+	mat.emission_enabled = true
+	mat.emission = color
+	mat.emission_energy_multiplier = 4.0
+	mi.material_override = mat
+	mi.position = from
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(mi)
+	var glow = _add_omni(mi, Vector3.ZERO, color, 1.6, 3.0)
+	var dist = from.distance_to(to)
+	var dur = clampf(dist / 26.0, 0.08, 0.30)
+	var tw = create_tween()
+	tw.set_parallel(true)
+	tw.tween_property(mi, "position", to, dur).set_ease(Tween.EASE_IN)
+	tw.tween_property(mi, "scale", Vector3(1.6, 1.6, 1.6), dur).from(Vector3(1, 1, 1))
+	tw.chain().tween_callback(func():
+		_spawn_burst(to, color, 10, 4.0, 0.08)
+		mi.queue_free()
+		if glow and is_instance_valid(glow):
+			glow.queue_free()
+	)
+	get_tree().create_timer(dur + 0.4).timeout.connect(func():
+		if is_instance_valid(mi):
+			mi.queue_free()
+	)
 
 func _spawn_damage_number(pos: Vector3, amount: int, is_super: bool):
 	var lbl = Label3D.new()
